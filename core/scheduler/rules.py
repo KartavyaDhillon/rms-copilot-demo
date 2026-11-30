@@ -215,6 +215,28 @@ def _day_matches(rule: dict, d: dt.date) -> bool:
     return False
 
 
+def _weekend_ticked(rule: dict, d: dt.date) -> bool:
+    """True when the person ticked THIS Saturday / Sunday in the schedule's days (in any of its timings)."""
+    if d.weekday() < 5:
+        return False
+    parts = rule.get("parts") if rule.get("type") == "multi" else [rule]
+    return any(p.get("days") and d.weekday() in p["days"] for p in (parts or []))
+
+
+def _skipped(rule: dict, d: dt.date, is_holiday: Callable[[dt.date], bool]) -> bool:
+    """'Skip market holidays' for one day.  The weekday ticks decide the weekend: a Saturday / Sunday that is NOT ticked
+    never runs; one that IS ticked runs, and is skipped only when the shared list names that date as a market holiday."""
+    if not is_holiday(d):
+        return False
+    if _weekend_ticked(rule, d):
+        try:
+            from core.scheduler import holidays as _h
+            return bool(_h.is_holiday(d))              # listed market holiday only (not the weekend itself)
+        except Exception:                              # noqa: BLE001
+            return False
+    return True
+
+
 def occurrences(sched: dict, after_utc: dt.datetime,
                 is_holiday: Optional[Callable[[dt.date], bool]] = None) -> Iterable[dt.datetime]:
     """Yield every run time strictly AFTER `after_utc`, in order (UTC, aware)."""
@@ -246,7 +268,7 @@ def occurrences(sched: dict, after_utc: dt.datetime,
     for _ in range(MAX_DAYS_SCAN):
         if end_date and d > end_date:
             return
-        if _day_matches(rule, d) and not (skip and is_holiday(d)):
+        if _day_matches(rule, d) and not (skip and _skipped(rule, d, is_holiday)):
             for tm in _times_for_day(rule, d):
                 u = dt.datetime.combine(d, tm, tzinfo=tz).astimezone(UTC)
                 if u > after_utc:

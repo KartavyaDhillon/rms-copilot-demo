@@ -92,6 +92,41 @@ def _entry_end(lines, i) -> int:
         text = lines[j]
 
 
+def _save(path: Path, text: str) -> None:
+    """Write the file atomically (temp file, then replace).  On Windows the replace can fail with 'Access is denied'
+    (WinError 5) while something holds the target - a virus scanner, a backup tool, an editor, or the Read-only flag.
+    So: clear the Read-only flag, retry a few times, and as a last resort overwrite the file in place."""
+    import stat
+    import time
+    tmp = Path(str(path) + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    err = None
+    for n in range(6):
+        try:
+            if path.exists() and not os.access(path, os.W_OK):
+                os.chmod(path, stat.S_IWRITE | stat.S_IREAD)          # clear the Read-only attribute
+            os.replace(tmp, path)
+            return
+        except PermissionError as e:                                  # noqa: PERF203
+            err = e
+            time.sleep(0.2 * (n + 1))
+    try:                                                             # in place: no rename needed
+        path.write_text(text, encoding="utf-8")
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return
+    except PermissionError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise PermissionError(f"Cannot write {path} - Windows says access is denied. Close the file if it is open in "
+                              f"another program, untick Read-only in its Properties, and make sure the account that "
+                              f"runs the console may modify it. ({err})") from err
+
+
 def write(path: Path, section: str, updates: Dict[str, str]):
     """Set the given keys in `path`: existing keys are changed in place, new ones are added under
     '# scheduler <section>' (the header is created if needed). Writes atomically."""
@@ -129,8 +164,6 @@ def write(path: Path, section: str, updates: Dict[str, str]):
                 while j < len(lines) and _KEY.match(lines[j]):
                     j = _entry_end(lines, j) + 1
                 lines[j:j] = block
-        tmp = Path(str(path) + ".tmp")
-        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        _save(path, "\n".join(lines) + "\n")
     for k, v in updates.items():                         # live: no restart needed
         os.environ[k] = one_line(v)
