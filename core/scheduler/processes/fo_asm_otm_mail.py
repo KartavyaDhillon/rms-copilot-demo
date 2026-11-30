@@ -60,7 +60,8 @@ def _run(params, ctx):
         got_labels.append(spec["label"])
     subject = f"FO ASM/OTM/MWPL Reports - {ds}"
     H.send_email(subject, _body(params, ds, got_labels, missing), to, cc, got, ctx, html=True, attempts=8, delay=15)
-    H.mark_sent(FOLDER, "mail")
+    if got:                                                # a "no files found" mail must NOT block the real run later the same day
+        H.mark_sent(FOLDER, "mail")
     H.backup_files(FOLDER, got, ctx)
     if not got:
         raise FileNotFoundError(f"None of the FO ASM/OTM/MWPL files was on NSE for {ds} - a 'not found' mail was sent.")
