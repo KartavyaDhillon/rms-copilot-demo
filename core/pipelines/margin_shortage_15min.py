@@ -1566,9 +1566,9 @@ def _run_margin_shortage_15min_impl():
         return ImageFont.load_default()
 
     def _fmt_num(v):
-        """Format numbers with thousands separator + 2 decimals; leave text as-is."""
+        """Format numbers with thousands separator, whole numbers (no decimals); leave text as-is."""
         try:
-            return f"{float(v):,.2f}"
+            return f"{float(v):,.0f}"
         except Exception:
             return str(v)
 
@@ -1577,10 +1577,11 @@ def _run_margin_shortage_15min_impl():
         Creates a professional, warning-styled alert image.
           - Dark navy header with a warning-triangle icon + title/subtitle
           - Amber banner showing the capture date & time
-          - 4-column table: ACCOUNTID, DEPOSIT NMASS, TOTAL MARGIN, DIFFERENCE(F-G)
+          - 5-column table: ACCOUNTID, ZONE, DEPOSIT NMASS, TOTAL MARGIN, DIFFERENCE(F-G)
+            (amounts shown as whole numbers)
 
         rows: list of dicts, each with keys:
-              ACCOUNTID, DEPOSIT NMASS, TOTAL MARGIN, DIFFERENCE(F-G)
+              ACCOUNTID, Zone, DEPOSIT NMASS, TOTAL MARGIN, DIFFERENCE(F-G)
         """
         NAVY       = "#0F2A43"
         AMBER      = "#F5A623"
@@ -1600,8 +1601,8 @@ def _run_margin_shortage_15min_impl():
         f_colhdr = _get_font(18, True)
         f_cell   = _get_font(19, True)
 
-        cols  = ["ACCOUNTID", "DEPOSIT NMASS", "TOTAL MARGIN", "DIFFERENCE(F-G)"]
-        col_w = [180, 250, 250, 250]
+        cols  = ["ACCOUNTID", "ZONE", "DEPOSIT NMASS", "TOTAL MARGIN", "DIFFERENCE(F-G)"]
+        col_w = [180, 150, 250, 250, 250]
         W = sum(col_w)
 
         header_h = 112
@@ -1650,6 +1651,7 @@ def _run_margin_shortage_15min_impl():
             d.rectangle([0, y, 6, y + row_h], fill=RED)  # red marker
             vals = [
                 str(row["ACCOUNTID"]),
+                ("" if str(row.get("Zone", "")).strip().lower() in ("nan", "none") else str(row.get("Zone", "")).strip()),
                 _fmt_num(row["DEPOSIT NMASS"]),
                 _fmt_num(row["TOTAL MARGIN"]),
                 _fmt_num(row["DIFFERENCE(F-G)"]),
@@ -1657,12 +1659,12 @@ def _run_margin_shortage_15min_impl():
             x = 0
             for j, v in enumerate(vals):
                 colr = TEXT_DARK
-                if j == 3:
+                if j == 4:
                     try:
                         colr = NEG if float(row["DIFFERENCE(F-G)"]) < 0 else TEXT_DARK
                     except Exception:
                         pass
-                if j == 0:
+                if j <= 1:
                     d.text((x + col_w[j] // 2, y + row_h // 2), v, font=f_cell, fill=colr, anchor="mm")
                 else:
                     d.text((x + col_w[j] - 14, y + row_h // 2), v, font=f_cell, fill=colr, anchor="rm")
@@ -1706,7 +1708,7 @@ def _run_margin_shortage_15min_impl():
         """
         shortage_df = df.loc[
             df["DIFFERENCE(F-G)"] <= SHORTAGE_THRESHOLD,
-            ["ACCOUNTID", "DEPOSIT NMASS", "TOTAL MARGIN", "DIFFERENCE(F-G)"]
+            ["ACCOUNTID", "Zone", "DEPOSIT NMASS", "TOTAL MARGIN", "DIFFERENCE(F-G)"]
         ].sort_values("DIFFERENCE(F-G)")   # most negative first
 
         if shortage_df.empty:
