@@ -1,6 +1,6 @@
 import pandas as pd
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from openpyxl import load_workbook
 import re
 from email.message import EmailMessage
@@ -197,6 +197,131 @@ def read_position_txt(path):
 
 df2_fo  = read_position_txt(fo_txt)
 df2_bse = read_position_txt(bsef_txt)
+
+# ================== BSE SYMBOL FIX (BSXOPT -> SENSEX etc.) ==================
+# The BSEF position TXT carries the BSE PRODUCT CODE in the Symbol column (BSXOPT, BSXFUT, BKXOPT, AXISOPT ...) while the
+# PositionBook carries the real symbol (SENSEX, BANKEX, AXISBANK ...). The BSE "Market Summary" file (MS_YYYYMMDD-01.csv)
+# lists every contract: Product Code (BSXOPT), Series Code (SENSEX26D1081500CE = SENSEX + 26D10 + 81500 + CE), Expiry,
+# Strike and Option Type - so the real symbol is read from there. The Series Code is cut up using the Strike and the
+# option type (CE / PE / FUT) and the 5-character expiry code, so no symbol list is typed in by hand.
+BSE_MS_URL = "https://www.bseindia.com/download/BhavCopy/Derivative/MS_{d}-01.csv"
+BSE_MS_REFERER = "https://www.bseindia.com/markets/marketinfo/bhavcopy"
+BSE_HEADERS = {
+    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "accept-language": "en-US,en;q=0.9",
+    "referer": BSE_MS_REFERER,
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                  "Chrome/157.0.0.0 Safari/537.36",
+}
+
+
+def find_ms_file(folder):
+    """Newest MS_*.csv already in the folder, else None."""
+    found = [os.path.join(folder, f) for f in os.listdir(folder)
+             if f.lower().startswith("ms_") and f.lower().endswith(".csv")]
+    return max(found, key=os.path.getmtime) if found else None
+
+
+def download_ms_file(folder, days_back=7):
+    """Download the latest BSE Market Summary file (today, else the last trading day within `days_back` days)."""
+    try:
+        import requests
+        try:                                   # Windows certificate store, like the console
+            import truststore
+            truststore.inject_into_ssl()
+        except Exception:
+            pass
+        s = requests.Session()
+        s.headers.update(BSE_HEADERS)
+        try:
+            s.get(BSE_MS_REFERER, timeout=30)  # picks up the site cookies first
+        except Exception:
+            pass
+        for back in range(days_back + 1):
+            d = (datetime.now() - timedelta(days=back)).strftime("%Y%m%d")
+            r = s.get(BSE_MS_URL.format(d=d), timeout=60)
+            if r.status_code == 200 and b"series code" in r.content[:3000].lower():
+                path = os.path.join(folder, f"MS_{d}-01.csv")
+                with open(path, "wb") as fh:
+                    fh.write(r.content)
+                print(f"✅ BSE Market Summary downloaded: {os.path.basename(path)}")
+                return path
+        print(f"⚠️ BSE Market Summary not available for the last {days_back + 1} days.")
+    except Exception as e:
+        print(f"⚠️ BSE Market Summary download failed: {type(e).__name__}: {e}")
+    return None
+
+
+def _num_text(x):
+    return ("%.5f" % float(x)).rstrip("0").rstrip(".")
+
+
+def load_ms_symbols(path):
+    """-> (by_contract, by_product): by_contract[(product, expiry date, strike, optype)] = symbol,
+    by_product[product] = symbol (only where a product code has exactly one symbol)."""
+    ms = pd.read_csv(path, dtype=str)
+    ms.columns = ms.columns.str.strip()
+    by_contract, seen = {}, {}
+    for _, r in ms.iterrows():
+        prod = str(r.get("Product Code", "")).strip().upper()
+        series = str(r.get("Series Code", "")).strip().upper()
+        if not prod or not series:
+            continue
+        try:
+            strike = float(r.get("Strike Price") or 0)
+        except ValueError:
+            strike = 0.0
+        op = str(r.get("Option Type (Call/Put)", "")).strip().upper()
+        op = op if op in ("CE", "PE") else ""
+        tail = (_num_text(strike) + op) if op else "FUT"
+        if not series.endswith(tail) or len(series) <= len(tail) + 5:
+            continue
+        symbol = series[:-len(tail) - 5]               # drop strike+CE/PE (or FUT) and the 5-char expiry code (26D10 / 26NOV)
+        exp = parse_date_generic(r.get("Expiry Date"))
+        by_contract[(prod, exp, strike, op)] = symbol
+        seen.setdefault(prod, set()).add(symbol)
+    by_product = {p: next(iter(s)) for p, s in seen.items() if len(s) == 1}
+    return by_contract, by_product
+
+
+def fix_bse_symbols(df, ms_path):
+    """df = raw BSEF rows (columns Symbol, ExpDate, StrikePrice, OpType as read from the TXT). Symbol -> real symbol."""
+    by_contract, by_product = load_ms_symbols(ms_path)
+    out_sym, n_contract, n_product, unknown = [], 0, 0, set()
+    for sym, exp, strike, op in zip(df['Symbol'], df['ExpDate'], df['StrikePrice'], df['OpType']):
+        prod = str(sym).strip().upper()
+        op_n = str(op).strip().upper()
+        op_n = op_n if op_n in ("CE", "PE") else ""
+        try:
+            k = float(strike)
+        except (TypeError, ValueError):
+            k = 0.0
+        real = by_contract.get((prod, parse_date_generic(exp), k, op_n))
+        if real:
+            n_contract += 1
+        elif prod in by_product:
+            real = by_product[prod]
+            n_product += 1
+        else:
+            real = sym
+            unknown.add(prod)
+        out_sym.append(real)
+    df = df.copy()
+    df['Symbol'] = out_sym
+    print(f"✅ BSE symbols fixed from {os.path.basename(ms_path)}: {n_contract} rows by contract, "
+          f"{n_product} rows by product code, {len(unknown)} product code(s) not found")
+    if unknown:
+        print(f"⚠️ Not found in the Market Summary (left as they are): {', '.join(sorted(unknown))}")
+    return df
+
+
+ms_file = find_ms_file(folder_path) or download_ms_file(folder_path)
+if ms_file:
+    print(f"✅ BSE Market Summary file: {os.path.basename(ms_file)}")
+    df2_bse = fix_bse_symbols(df2_bse, ms_file)
+else:
+    print("⚠️ No BSE Market Summary file (MS_*.csv) - BSEF symbols (BSXOPT ...) are NOT converted, BFO will show "
+          "false mismatches. Put MS_YYYYMMDD-01.csv in the folder and run again.")
 
 # ================== PREPROCESS (same as your code) ==================
 df1_nfo = preprocess(df1_nfo)
@@ -614,7 +739,7 @@ files_to_backup = [
     fo_txt, bsef_txt, cash_txt,
     position_book_path,
     file_out_nfo, file_out_bfo, cash_output,
-    risk_file
+    risk_file, ms_file
 ]
 
 for f in files_to_backup:

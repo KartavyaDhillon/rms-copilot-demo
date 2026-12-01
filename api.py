@@ -1100,6 +1100,17 @@ def _comm_card_routes(prefix, modname):
                             media_type="application/zip")
 
 _comm_card_routes("mcx-comm", "core.mcx_comm_limit")
+
+
+@app.post("/mcx-comm/test", name="mcx_comm_test")
+def _mcx_comm_test(request: Request):
+    """The Test button: builds today's file in a scratch folder and e-mails it ONLY to the test address (no FTP, no team mail)."""
+    from core import mcx_comm_limit as _m
+    try:
+        return _m.request_test(by=(_actor(request)[0] or ""))
+    except _m.Busy as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+
 _comm_card_routes("ncdex-comm", "core.ncdex_comm_limit")
 _comm_card_routes("mtf-conc", "core.mtf_concentration")      # MTF CONCENTRATION card: /mtf-conc/* (same routes)
 _comm_card_routes("mtf-order", "core.mtf_order_file")        # MTF ORDER FILE card: /mtf-order/* (same routes)

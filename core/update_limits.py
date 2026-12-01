@@ -108,10 +108,37 @@ def log(msg: str):
         pass
 
 
+def _replace(tmp: Path, dest: Path):
+    """os.replace that survives Windows 'Access is denied' (WinError 5): a virus scanner / backup tool / sync client
+    briefly holds the target, or it is Read-only.  Clear Read-only, retry with growing waits, then copy over in place."""
+    import shutil
+    import stat
+    import time
+    err = None
+    for n in range(8):
+        try:
+            if dest.exists() and not os.access(dest, os.W_OK):
+                os.chmod(dest, stat.S_IWRITE | stat.S_IREAD)
+            os.replace(tmp, dest)
+            return
+        except PermissionError as e:
+            err = e
+            time.sleep(0.25 * (n + 1))
+    try:
+        shutil.copyfile(tmp, dest)
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+    except PermissionError:
+        raise PermissionError(f"Cannot write {dest} - access is denied. Close it if open in another program, untick "
+                              f"Read-only, and exclude the UPDATE LIMITS DATA folder from the virus scanner. ({err})") from err
+
+
 def _atomic_json(p: Path, obj):
     tmp = p.with_suffix(p.suffix + ".tmp")
     tmp.write_text(json.dumps(obj, indent=1, default=str), encoding="utf-8")
-    os.replace(tmp, p)
+    _replace(tmp, p)
 
 
 # ───────────────────────────── settings ─────────────────────────────
@@ -294,7 +321,7 @@ def ingest_file(path: Path, d: dt.date, source: str, t: Optional[str] = None, ti
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     df.write_parquet(tmp, compression="zstd", row_group_size=16384, statistics=True)
-    os.replace(tmp, out)
+    _replace(tmp, out)
     entry = {"id": f"{d.isoformat()}_{t.replace(':', '')}", "date": d.isoformat(), "time": t, "time_src": time_src,
              "source": source, "file": path.name, "src_path": keep_path or str(path), "sig": sig, "rows": df.height,
              "cols": df.width - len(EXTRA), "parquet": str(out.relative_to(data_dir())), "bytes": out.stat().st_size,

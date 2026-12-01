@@ -127,10 +127,11 @@
         tb('📦 Backup files', 'mqSub(mqBackup)', 'Pick a date or a range and download the backed-up files as one zip.') +
         tb('🗂️ Logs', 'mqLogs()', 'The full log of every run.') +
       '</div>' +
-      '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 14px">' +
+      '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:0 0 14px">' +
         tb('▶ Run', 'mqRun()', 'Runs the whole job now. If today\'s run already succeeded it asks for the password; after a failed run it goes straight through.', ';background:var(--blue);color:var(--blue-d);border-color:transparent') +
+        tb('🧪 Test', 'mqTest()', 'Builds today\'s limit file from today\'s files and e-mails it ONLY to the test address (Settings). Nothing is uploaded to Kambala, the team gets no mail, and today\'s run, files and backup are not touched.') +
         tb(auto ? '⏸ Auto: ON' : '▶ Auto: OFF', 'mqAuto()', 'ON: starts by itself 10 s after PROBABLE runs (once a day). OFF: only the Run button starts it. Asks for the password.', auto ? '' : RED) +
-        tb('⚙ Settings', 'mqSub(mqSettings)', 'Which day\'s mail to take, start delay, Kambala FTP on/off, WhatsApp alert numbers.') +
+        tb('⚙ Settings', 'mqSub(mqSettings)', 'Which day\'s mail to take, start delay, Kambala FTP on/off, WhatsApp alert numbers, special DEPOSIT CTCL clients, forced NOVAL_EXP clients, test e-mail.') +
         tb('⛔ Stop', 'mqStop()', 'Stops the run or download that is going right now.', RED) +
       '</div><div id="mqMsg"></div><div id="mqDyn"><div style="color:var(--muted);font-size:12px">Checking…</div></div>');
     widen(true);
@@ -182,6 +183,25 @@
     var lines = d.log || [];
     return '<div class="mq-lbl">Live log</div><div class="mq-logbox" id="mqLogBox">' + (lines.length ? lines.slice(-30).map(esc).join('\n') : 'No activity since the server started. The full log of every run is under 🗂️ Logs.') + '</div>';
   }
+  function money(v) { var n = Number(v); return isFinite(n) ? n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : esc(v); }
+  function specials(d) {      // what the special clients got (today's real run, else the last test)
+    var t = d.test || {}, list = (d.overrides && d.overrides.length) ? d.overrides : (t.status === 'done' ? (t.overrides || []) : []);
+    var src = (d.overrides && d.overrides.length) ? 'today\'s run' : 'the test';
+    if (!list.length && !d.override_problem) return '';
+    var h = '<div class="mq-lbl">Special clients - limit from DEPOSIT CTCL (' + src + ')</div><div style="margin-bottom:12px">';
+    if (d.override_problem) h += '<div class="mq-ban" style="background:rgba(248,113,113,.10);border:1px solid rgba(248,113,113,.45);color:var(--red)">Not applied: ' + esc(d.override_problem) + '</div>';
+    list.forEach(function (o) {
+      h += '<div class="mq-frow"><span class="n" style="flex:0 0 130px">' + esc(o.account) + '</span><span style="color:var(--dim);font-size:11px;flex:1">formula ' + money(o.formula) + '</span><span style="font-family:var(--mono)"><b>' + money(o.limit) + '</b></span>' + (o.in_ctcl ? '' : '<span style="color:var(--red);font-size:11px;margin-left:8px">not in the CTCL file</span>') + '</div>';
+    });
+    return h + '</div>';
+  }
+  function testBox(d) {
+    var t = d.test || {};
+    if (!t.status || t.status === 'idle') return '';
+    if (t.status === 'running') return '<div class="mq-ban" style="background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.35);color:var(--blue)"><span class="mq-spin"></span><b>Test running…</b> ' + esc(t.step || '') + '</div>';
+    if (t.status === 'failed') return '<div class="mq-ban" style="background:rgba(248,113,113,.10);border:1px solid rgba(248,113,113,.45);color:var(--red)"><b>Test FAILED.</b> ' + esc(t.error || '') + '</div>';
+    return '<div class="mq-ban" style="background:rgba(52,211,153,.08);border:1px solid rgba(52,211,153,.35);color:var(--green)"><b>✓ Test done</b> (' + esc((t.finished || '').slice(11, 16)) + ') - ' + esc(t.rows) + ' clients, mailed only to ' + esc(t.mailed_to) + '. Not uploaded to Kambala, team not mailed.' + (t.problem ? ' <span style="color:var(--red)">Special clients NOT changed: ' + esc(t.problem) + '</span>' : '') + '</div>';
+  }
   function paintDyn(force) {
     var d = S.data, el = $('mqDyn');
     if (!el || !d || !d.steps) return;
@@ -189,7 +209,7 @@
     if (sig === S.sig && !force) return;
     S.sig = sig;
     var old = $('mqLogBox'), stick = !old || (old.scrollHeight - old.scrollTop - old.clientHeight < 30), keep = old ? old.scrollTop : 0;
-    el.innerHTML = banner(d) + kpis(d) + steps(d) + logBox(d) + inputs(d) +
+    el.innerHTML = banner(d) + testBox(d) + kpis(d) + steps(d) + specials(d) + logBox(d) + inputs(d) +
       '<div style="font-size:11px;color:var(--dim);line-height:1.6">Folder: <span style="font-family:var(--mono)">' + esc(d.folder) + '</span> · backups in <span style="font-family:var(--mono)">BACKUPFILES AUTOMATED / dd-mm-yyyy</span>. ' +
       'The risk report is read straight from COMMON FILES (never copied or backed up here). Files already in the folder are never downloaded again. The TCS search result is normally saved by PROBABLE\'s TCS download; this card downloads it itself only if it is missing.</div>';
     var nb = $('mqLogBox'); if (nb) nb.scrollTop = stick ? nb.scrollHeight : keep;
@@ -206,7 +226,7 @@
     var next = 8000;
     return get('/mcx-comm/status').then(function (d) {
       S.data = d;
-      if (d && d.steps) { paintTile(d); if (modalOpen()) paintDyn(); if (d.running || d.fetching) next = 2500; }
+      if (d && d.steps) { paintTile(d); if (modalOpen()) paintDyn(); if (d.running || d.fetching || (d.test && d.test.status === 'running')) next = 2500; }
     }).catch(function () { next = 15000; }).then(function () { schedule(next); });
   }
   function schedule(ms) {
@@ -230,6 +250,12 @@
     });
   }
   window.mqRun = function () { startRun(''); };
+  window.mqTest = function () {
+    post('/mcx-comm/test').then(function (j) {
+      if (j && j.ok) say('Test started - the file is built from today\'s files and e-mailed only to the test address. Nothing goes to Kambala or the team.'); else say((j && (j.error || j.detail)) || 'Could not start the test.', 'err');
+      reload();
+    });
+  };
   window.mqStop = function () {
     if (!window.confirm('Stop the run / download that is going now?')) return;
     post('/mcx-comm/stop').then(function (j) { say(j && j.stopped ? 'Stopping…' : 'Nothing is running.'); reload(); });
@@ -257,13 +283,22 @@
           '<div class="mq-lbl">Start delay after PROBABLE Run (seconds)</div><input type="number" id="mqDelay" min="0" max="600" class="mq-in" style="width:100%;margin-bottom:12px" value="' + esc(s.delay_s) + '">' +
           '<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-bottom:12px"><input type="checkbox" id="mqFtp" ' + (s.ftp_enabled ? 'checked' : '') + '> Upload the finished file to Kambala FTP</label>' +
           '<div class="mq-lbl">WhatsApp failure-alert numbers (blank = the common alert numbers of Scheduler &gt; Credentials &gt; WhatsApp)</div><input type="text" id="mqAlert" class="mq-in" style="width:100%;margin-bottom:14px" placeholder="9876543210, 9123456789" value="' + esc(s.alert_numbers || '') + '">' +
+          '<div class="mq-lbl">Special DEPOSIT CTCL clients</div>' +
+          '<textarea id="mqSpecial" rows="2" class="mq-in" style="width:100%;resize:vertical" placeholder="SN120, SN337">' + esc(s.special_ctcl || '') + '</textarea>' +
+          '<div style="font-size:11px;color:var(--dim);line-height:1.5;margin:3px 0 12px">Comma separated. The limit of these clients in the Kambala file is their <b>DEPOSIT CTCL</b> from today\'s <span style="font-family:var(--mono)">FULL_FILE_CTCL_VS_NMASS_01.xlsx</span> instead of the formula. The run waits for that file (CTCL vs NMASS run 1). Blank = nobody.</div>' +
+          '<div class="mq-lbl">Forced NOVAL_EXP clients (always written as COM_BAS)</div>' +
+          '<textarea id="mqForce" rows="2" class="mq-in" style="width:100%;resize:vertical" placeholder="9VJ01, 9DM99">' + esc(s.force_com_bas || '') + '</textarea>' +
+          '<div style="font-size:11px;color:var(--dim);line-height:1.5;margin:3px 0 12px">Comma separated. These clients always get <span style="font-family:var(--mono)">COM_BAS</span> in the file, whatever Kambala sent. Blank = nobody.</div>' +
+          '<div class="mq-lbl">Wait for the CTCL vs NMASS run-1 file (minutes)</div><input type="number" id="mqCtclWait" min="0" max="600" class="mq-in" style="width:100%;margin-bottom:12px" value="' + esc(s.ctcl_wait_min) + '">' +
+          '<div class="mq-lbl">Test e-mail goes only to</div><input type="text" id="mqTestTo" class="mq-in" style="width:100%;margin-bottom:14px" value="' + esc(s.test_to || '') + '">' +
           '<button class="sa-save" id="mqSetBtn" data-no-busy="1" style="width:100%" onclick="mqSetSave()">Save settings</button><div class="sa-msg" id="mqSetMsg"></div>');
       });
     });
   };
   window.mqSetSave = function () {
     var btn = $('mqSetBtn'), m = $('mqSetMsg'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
-    post('/mcx-comm/settings', { password: S.pw, mail_day: $('mqMailDay').value, delay_s: parseInt($('mqDelay').value || '10', 10), ftp_enabled: $('mqFtp').checked, alert_numbers: $('mqAlert').value }).then(function (j) {
+    post('/mcx-comm/settings', { password: S.pw, mail_day: $('mqMailDay').value, delay_s: parseInt($('mqDelay').value || '10', 10), ftp_enabled: $('mqFtp').checked, alert_numbers: $('mqAlert').value,
+      special_ctcl: $('mqSpecial').value, force_com_bas: $('mqForce').value, ctcl_wait_min: parseInt($('mqCtclWait').value || '90', 10), test_to: $('mqTestTo').value }).then(function (j) {
       if (btn) { btn.disabled = false; btn.textContent = j && j.ok ? '✓ Saved' : 'Save settings'; }
       if (m) m.innerHTML = j && j.ok ? '<span style="color:var(--green)">Saved.</span>' : '<span style="color:var(--red)">' + esc((j && j.error) || 'Failed') + '</span>';
       reload();

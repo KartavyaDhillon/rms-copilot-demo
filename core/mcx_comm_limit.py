@@ -46,7 +46,11 @@ REPO = Path(__file__).resolve().parent.parent
 FO_CAP = 25_00_000
 ELIGIBILITY_MIN = 25_00_000
 CASH_MARGIN_NONCOM_CAP = 25_00_000
-FORCE_COM_BAS = {"9VJ01", "9DM99", "9VJ05", "9VJ99", "8LAA2121", "8LAA2152"}
+FORCE_COM_BAS_DEFAULT = ("9VJ01", "9DM99", "9VJ05", "9VJ99", "8LAA2121", "8LAA2152")
+FORCE_COM_BAS = set(FORCE_COM_BAS_DEFAULT)               # the starting list; the live list is Settings > "Forced NOVAL_EXP clients"
+SPECIAL_CTCL_DEFAULT = ("SN120", "SN337")                # their limit = DEPOSIT CTCL of FULL_FILE_CTCL_VS_NMASS_01; live list is in Settings
+TEST_TO_DEFAULT = "kartavya.dhillon@mastertrust.co.in"   # the Test button mails ONLY here
+CTCL_WAIT_MIN_DEFAULT = 90
 DEFAULT_TO = "rms_del@mastertrust.co.in"
 KAMB_DEPO_DIR = "/TRADING/CTCL_FILES/KORP_LIVE/KAMB/DEPO"
 
@@ -76,7 +80,8 @@ BACKUP_PATTERNS = (MCX_PATTERNS + CASH_PATTERNS + SEARCH_PATTERNS + CO_PATTERNS 
                    + EXCL_PATTERNS + [KAMB_PATTERN, KAMB_PATTERN + ".original", "sum.csv", "ClientNetEffectiveDeposits*.csv"])   # the last one comes along with the NMASS download
 
 STEP_LABEL = {"risk": "Risk report", "kambala": "Kambala TXT", "exclusion": "Exclusion list", "nmass": "NMASS (CO/FO/CM)",
-              "korp": "Cash margin (KORP)", "mail": "MCX active mail", "tcs": "TCS search result", "calc": "Calculation",
+              "korp": "Cash margin (KORP)", "mail": "MCX active mail", "ctcl": "CTCL deposit (special clients)",
+              "tcs": "TCS search result", "calc": "Calculation",
               "email": "E-mail", "ftp": "Kambala FTP", "backup": "Backup"}
 
 _STATE_LOCK = threading.RLock()
@@ -151,16 +156,57 @@ def _settings_path() -> Path:
     return _state_dir() / "settings.json"
 
 
+_CODE_RE = re.compile(r"^[A-Z0-9_.\-]{1,20}$")
+
+
+def parse_codes(raw) -> list:
+    """'sn120, sn337' / one per line -> ['SN120', 'SN337'] (upper case, no repeats). Raises ValueError naming a bad entry."""
+    out = []
+    for x in re.split(r"[,;\s]+", str(raw or "")):
+        x = x.strip().upper()
+        if not x:
+            continue
+        if not _CODE_RE.match(x):
+            raise ValueError(f"'{x}' is not a valid client code")
+        if x not in out:
+            out.append(x)
+    if len(out) > 200:
+        raise ValueError("at most 200 client codes")
+    return out
+
+
 def get_settings() -> dict:
-    d = {"auto": True, "delay_s": 10, "ftp_enabled": True, "mail_day": "auto", "alert_numbers": ""}
+    d = {"auto": True, "delay_s": 10, "ftp_enabled": True, "mail_day": "auto", "alert_numbers": "",
+         "special_ctcl": ", ".join(SPECIAL_CTCL_DEFAULT), "force_com_bas": ", ".join(FORCE_COM_BAS_DEFAULT),
+         "ctcl_wait_min": CTCL_WAIT_MIN_DEFAULT, "test_to": TEST_TO_DEFAULT}
     try:
         d.update(json.loads(_settings_path().read_text(encoding="utf-8")))
     except Exception:
         pass
     d["delay_s"] = max(0, int(d.get("delay_s") or 0))
+    try:
+        d["ctcl_wait_min"] = max(0, min(600, int(d.get("ctcl_wait_min"))))
+    except (TypeError, ValueError):
+        d["ctcl_wait_min"] = CTCL_WAIT_MIN_DEFAULT
     if d.get("mail_day") not in ("auto", "today", "yesterday"):
         d["mail_day"] = "auto"
     return d
+
+
+def special_ctcl_set() -> set:
+    """Clients whose limit is taken from DEPOSIT CTCL (Settings). A blank list = nobody."""
+    try:
+        return set(parse_codes(get_settings().get("special_ctcl")))
+    except ValueError:
+        return set(SPECIAL_CTCL_DEFAULT)
+
+
+def force_com_bas_set() -> set:
+    """Clients always written as COM_BAS (Settings > Forced NOVAL_EXP clients)."""
+    try:
+        return set(parse_codes(get_settings().get("force_com_bas")))
+    except ValueError:
+        return set(FORCE_COM_BAS_DEFAULT)
 
 
 def save_settings(update: dict, by: str = "") -> dict:
@@ -180,6 +226,20 @@ def save_settings(update: dict, by: str = "") -> dict:
             if not failure_alert.parse_numbers(raw):
                 raise ValueError("those WhatsApp numbers are not valid")
         cur["alert_numbers"] = raw
+    for key, label in (("special_ctcl", "Special DEPOSIT CTCL clients"), ("force_com_bas", "Forced NOVAL_EXP clients")):
+        if key in update:
+            try:
+                cur[key] = ", ".join(parse_codes(update[key]))
+            except ValueError as e:
+                raise ValueError(f"{label}: {e}")
+    if "ctcl_wait_min" in update:
+        cur["ctcl_wait_min"] = max(0, min(600, int(update["ctcl_wait_min"])))
+    if "test_to" in update:
+        from core.mcx_cash_report import split_addrs
+        addrs = split_addrs(str(update["test_to"] or ""))
+        if not addrs:
+            raise ValueError("Test e-mail: enter at least one valid e-mail address")
+        cur["test_to"] = ", ".join(addrs)
     cur["by"], cur["at"] = by, _iso()
     with _STATE_LOCK:
         _settings_path().write_text(json.dumps(cur, indent=1), encoding="utf-8")
@@ -367,8 +427,10 @@ def pre_run_check(base=None) -> dict:
 
 
 # ───────────────────────────── the CALCULATION (unchanged from V2) ─────────────────────────────
-def calculate(base, log=log) -> dict:
-    """Builds sum.csv and rewrites the Kambala TXT. -> {'rows': n, 'txt': path, 'kamb': n, 'eligible': n}"""
+def calculate(base, log=log, deposits=None, special=None, force=None) -> dict:
+    """Builds sum.csv and rewrites the Kambala TXT. -> {'rows': n, 'txt': path, 'kamb': n, 'eligible': n, 'overrides': [...]}
+    deposits = {CLIENT: DEPOSIT CTCL} read from FULL_FILE_CTCL_VS_NMASS_01; special = the clients whose limit becomes that
+    deposit (their row in the TXT only - sum.csv keeps the formula value); force = clients always written as COM_BAS."""
     import pandas as pd
 
     BASE_DIR = str(base)
@@ -537,6 +599,9 @@ def calculate(base, log=log) -> dict:
 
     max_cols = max(len(r) for r in rows)
     max_cols = max(max_cols, 17)
+    force_set = {str(x).strip().upper() for x in (force_com_bas_set() if force is None else force)}
+    special_set = {str(x).strip().upper() for x in (special or ())}
+    overrides = []
     new_rows = []
     for i in range(len(df_sum)):
         base_row = data_rows[i] if i < len(data_rows) else []
@@ -544,13 +609,29 @@ def calculate(base, log=log) -> dict:
         row[0] = df_sum.loc[i, "ACCOUNTID"]
         row[4] = f"{df_sum.loc[i, 'FINAL_SUM']:.2f}"
         account_id = df_sum.loc[i, "ACCOUNTID"]
-        if account_id in FORCE_COM_BAS:
+        if account_id.strip().upper() in force_set:
             row[16] = "COM_BAS"
         elif account_id in noval_exp_clients:
             row[16] = "COM_BAS"
         else:
             row[16] = "COMMODITY_EXP"
+        # SPECIAL clients: the limit is their DEPOSIT CTCL (CTCL vs NMASS run 1) instead of the formula above
+        key = account_id.strip().upper()
+        if key in special_set and deposits is not None:
+            before = row[4]
+            if key in deposits:
+                row[4] = f"{float(deposits[key]):.2f}"
+            else:
+                row[4] = "0.00"
+                log(f"WARNING: {account_id} is not in the CTCL vs NMASS file - its limit is set to 0.00")
+            overrides.append({"account": account_id, "formula": before, "limit": row[4], "in_ctcl": key in deposits})
+            log(f"Special client {account_id}: limit {before} (formula) -> {row[4]} (DEPOSIT CTCL)")
         new_rows.append(row)
+    if special_set and deposits is None:
+        log("WARNING: DEPOSIT CTCL was not available - the special clients keep their formula limit.")
+    else:
+        for k in sorted(special_set - {o["account"].strip().upper() for o in overrides}):
+            log(f"Special client {k} is not in today's limit file - nothing to change for it.")
 
     _check_cancel()                      # a Stop clicked during the calculation must not rewrite the file
     with open(txt_file, "w", encoding="utf-8") as f:
@@ -558,7 +639,7 @@ def calculate(base, log=log) -> dict:
         for r in new_rows:
             f.write("|".join(r) + "\n")
     log(f"TXT updated: {len(new_rows)} rows written (matches sum.csv)")
-    return {"rows": len(new_rows), "txt": txt_file, "kamb": after_cnt, "eligible": eligible}
+    return {"rows": len(new_rows), "txt": txt_file, "kamb": after_cnt, "eligible": eligible, "overrides": overrides}
 
 
 # ───────────────────────────── e-mail / FTP / backup ─────────────────────────────
@@ -1117,8 +1198,92 @@ def step_tcs(base: Path) -> dict:
     return {"ok": False, "msg": f"TCS search result not downloaded (exit {rc}). {fail[:160]}"}
 
 
+# ───────────────────────────── CTCL deposit (special clients) ─────────────────────────────
+# The limit of the "special" clients (Settings; SN120 and SN337 to begin with) is their DEPOSIT CTCL from the CTCL vs NMASS
+# run-1 output, FULL_FILE_CTCL_VS_NMASS_01.xlsx.  That file is only ever READ here - and only from a private copy made in a
+# second, so the CTCL run can move / back up / delete the original at any moment and nothing of ours holds it open.
+CTCL_POLL_S = 5
+
+
+def ctcl_run1_path():
+    """Today's finished FULL_FILE_CTCL_VS_NMASS_01.xlsx (live folder, else the run-1 backup), or None while it is not ready."""
+    from core.scheduler import helpers as H
+    return H.ctcl_run1_file(None)
+
+
+def wait_ctcl_file(wait_min: int, log=log):
+    """Waits (up to wait_min minutes, checking every few seconds) for the run-1 file to exist AND be complete. Stop-aware."""
+    t0 = time.time()
+    last_note = -1
+    token = _ACTIVE.get("run_id")
+    while True:
+        _check_cancel()
+        if _ACTIVE.get("run_id") != token:                      # the run that wanted this has ended - do not wait for nobody
+            raise Cancelled("the run ended")
+        p = ctcl_run1_path()
+        if p:
+            return Path(p)
+        waited = time.time() - t0
+        if waited >= max(0, int(wait_min)) * 60:
+            raise RuntimeError(f"today's FULL_FILE_CTCL_VS_NMASS_01.xlsx was not ready within {int(wait_min)} minutes "
+                               f"(has CTCL vs NMASS run 1 finished?)")
+        note = int(waited // 120)
+        if note != last_note:
+            last_note = note
+            _set_step("ctcl", "running", "waiting for the CTCL vs NMASS run-1 output file…")
+            if note:
+                log(f"Still waiting for the CTCL vs NMASS run-1 output ({int(waited // 60)} min)…")
+        time.sleep(CTCL_POLL_S)
+
+
+def read_ctcl_deposits(path, accounts) -> dict:
+    """{ACCOUNT: DEPOSIT CTCL} for the given accounts, read from a private COPY of the workbook (the original is never opened)."""
+    import tempfile
+    accounts = {str(a).strip().upper() for a in accounts}
+    tmpdir = Path(tempfile.mkdtemp(prefix="mcxcomm_ctcl_"))
+    try:
+        cp = tmpdir / Path(path).name
+        shutil.copy2(path, cp)
+        try:                                   # fast Rust reader (same as the Merge tool); plain pandas if it is not there
+            import polars as pl
+            raw = pl.read_excel(cp, engine="calamine", has_header=False, infer_schema_length=0).to_pandas()
+        except Exception:                                       # noqa: BLE001
+            import pandas as pd
+            raw = pd.read_excel(cp, header=None, dtype=str)
+        hdr = None
+        for i in range(min(10, len(raw))):
+            row = [str(v).strip().upper() for v in raw.iloc[i].tolist()]
+            if "ACCOUNTID" in row and "DEPOSIT CTCL" in row:
+                hdr, ca, cd = i, row.index("ACCOUNTID"), row.index("DEPOSIT CTCL")
+                break
+        if hdr is None:
+            raise RuntimeError(f"{Path(path).name}: the columns ACCOUNTID and DEPOSIT CTCL were not found in the first 10 rows")
+        out = {}
+        for a, v in zip(raw.iloc[hdr + 1:, ca].tolist(), raw.iloc[hdr + 1:, cd].tolist()):
+            k = str(a).strip().upper()
+            if k in accounts and k not in out:
+                try:
+                    out[k] = float(str(v).replace(",", "").strip())
+                except ValueError:
+                    raise RuntimeError(f"{Path(path).name}: DEPOSIT CTCL of {k} is not a number ({v!r})")
+        return out
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def step_ctcl(base: Path, wait_min=None) -> dict:
+    codes = special_ctcl_set()
+    if not codes:
+        return {"ok": True, "skipped": True, "msg": "no special clients are set (Settings)", "deposits": None}
+    wait = get_settings()["ctcl_wait_min"] if wait_min is None else wait_min
+    p = wait_ctcl_file(wait)
+    dep = read_ctcl_deposits(p, codes)
+    shown = ", ".join(f"{k} {v:,.2f}" for k, v in sorted(dep.items())) or "none of them found"
+    return {"ok": True, "msg": f"{p.name}: {shown}", "deposits": dep, "file": str(p)}
+
+
 STEPS = {"risk": step_risk, "kambala": step_kambala, "exclusion": step_exclusion, "nmass": step_nmass, "korp": step_korp,
-         "mail": step_mail, "tcs": step_tcs}                      # tests replace these
+         "mail": step_mail, "tcs": step_tcs, "ctcl": step_ctcl}                      # tests replace these
 PARALLEL = ("risk", "kambala", "exclusion", "nmass", "korp", "mail")
 
 
@@ -1218,6 +1383,7 @@ def run(trigger="manual", by="", alert=None) -> dict:
         raise Busy("MCX COMM LIMIT is already running.")
     alert = alert or send_alert
     base = root()
+    _ACTIVE["run_id"] = time.time()
     _ACTIVE["cancel"] = False
     _ACTIVE["log_file"] = _open_run_log(trigger, by)
     st0 = read_state()
@@ -1228,6 +1394,9 @@ def run(trigger="manual", by="", alert=None) -> dict:
         log(f"=== {NAME} started ({trigger}{', ' + by if by else ''}) ===")
         # 1) the inputs that are independent of each other, in parallel
         outs, threads = {}, []
+        # the CTCL deposit of the special clients waits for CTCL vs NMASS run 1 - on its own thread, so it never holds back the downloads
+        ctcl_th = threading.Thread(target=lambda: outs.__setitem__("ctcl", _do_step("ctcl", base)), name="mcxcomm-ctcl", daemon=True)
+        ctcl_th.start()
         for n in PARALLEL:
             th = threading.Thread(target=lambda n=n: outs.__setitem__(n, _do_step(n, base)), name=f"mcxcomm-{n}", daemon=True)
             th.start()
@@ -1238,17 +1407,26 @@ def run(trigger="manual", by="", alert=None) -> dict:
         # 2) TCS search result (waits for / reuses PROBABLE's download)
         outs["tcs"] = _do_step("tcs", base)
         _check_cancel()
-        bad = [f"{STEP_LABEL[k]}: {v.get('msg', '')}" for k, v in outs.items() if not v.get("ok")]
+        while ctcl_th.is_alive():                                # the special clients' DEPOSIT CTCL (waits for CTCL run 1)
+            _check_cancel()
+            ctcl_th.join(1)
+        _check_cancel()
+        bad = [f"{STEP_LABEL[k]}: {v.get('msg', '')}" for k, v in outs.items() if not v.get("ok") and k != "ctcl"]
         # a failed download is only fatal if the file is really missing - the check below decides
+        cs = outs.get("ctcl") or {}
+        deposits = cs.get("deposits") if cs.get("ok") else None
+        override_problem = "" if (cs.get("ok") or not cs) else (cs.get("msg") or "CTCL deposit not available")
         # 3) pre-run check -> calculation
         _set_step("calc", "running")
         try:
             pre_run_check(base)
         except PreRunError as e:
             raise PreRunError(f"{e}" + (f"  [{'; '.join(bad)}]" if bad else ""))
-        res = calculate(base)
+        res = calculate(base, deposits=deposits, special=special_ctcl_set() if deposits is not None else ())
+        if override_problem:
+            log("WARNING: the special clients were NOT changed to DEPOSIT CTCL - " + override_problem)
         _set_step("calc", "ok", f"{res['rows']} clients written")
-        _update(rows=res["rows"], eligible=res["eligible"])
+        _update(rows=res["rows"], eligible=res["eligible"], overrides=res.get("overrides", []), override_problem=override_problem)
         _check_cancel()
         # 4) e-mail
         _set_step("email", "running")
@@ -1269,6 +1447,9 @@ def run(trigger="manual", by="", alert=None) -> dict:
         result = {"ok": True, "rows": res["rows"], "ftp": ok_ftp}
         if not ok_ftp and get_settings().get("ftp_enabled", True):
             alert("The limit file was e-mailed but the Kambala FTP upload failed.", "Upload the file to Kambala by hand (the file is in the backup folder).")
+        if override_problem:
+            alert("MCX COMM LIMIT: the special clients' limit was NOT set from DEPOSIT CTCL.",
+                  (override_problem + " - the file went out with their formula limit. Fix the CTCL file and Run again.")[:600])
     except Cancelled:
         _update(status="stopped", finished=_iso(), error="Stopped.")
         log("Stopped.")
@@ -1281,6 +1462,7 @@ def run(trigger="manual", by="", alert=None) -> dict:
         _update(alert_sent=bool(rec.get("sent")), alert_reason=rec.get("reason", ""))
         result = {"ok": False, "error": msg}
     finally:
+        _ACTIVE["run_id"] = None                                 # tells a still-waiting CTCL step to stop
         f = _ACTIVE.get("log_file")
         _ACTIVE["log_file"] = None
         if f:
@@ -1371,6 +1553,118 @@ def hook_probable() -> bool:
     threading.Thread(target=go, name="mcxcomm-auto", daemon=True).start()
     log(f"PROBABLE run seen - MCX COMM LIMIT starts in {delay} s.")
     return True
+
+
+# ───────────────────────────── TEST run ─────────────────────────────
+# Builds today's limit file exactly as a real run would, but in a private scratch folder: the working folder, the state, the
+# backup and the Kambala FTP are never touched, and the e-mail goes ONLY to the test address (Settings, default Kartavya).
+_TEST_LOCK = threading.Lock()
+_TEST = {"status": "idle"}
+
+
+def test_info() -> dict:
+    return dict(_TEST)
+
+
+def _stage_for_test(base: Path, scratch: Path):
+    """Copies today's inputs into the scratch folder: from the working folder, else from today's backup day folder."""
+    bk = _bk_day(dstr(_today()))
+    for label, key, pats, mode in INPUTS:
+        if key == "RISK_REPORT":
+            continue                                           # read straight from COMMON FILES by calculate()
+        pats = list(pats) + ([KAMB_PATTERN + ".original"] if key == "KAMBALA_TXT" else [])
+        src = None
+        for folder in (base, bk):
+            if folder.is_dir() and _glob(folder, pats):
+                src = folder
+                break
+        if src is None:
+            continue
+        files = _glob(src, pats)
+        if key != "KAMBALA_TXT":
+            files = [max(files, key=os.path.getmtime)]
+        for f in files:
+            shutil.copy2(f, scratch / os.path.basename(f))     # copy2 keeps the modified time the checks look at
+
+
+def run_test(by: str = "") -> dict:
+    """The Test button. Never uploads to Kambala, never mails the team, never changes today's state or backup."""
+    global _TEST
+    t0 = _iso()
+    _TEST = {"status": "running", "started": t0, "by": by}
+    if not any_fetching():
+        _ACTIVE["cancel"] = False
+    f_log = _open_run_log("test", by)
+    _ACTIVE["log_file"] = f_log
+    scratch = None
+    try:
+        log(f"=== {NAME} TEST started{(' by ' + by) if by else ''} (no FTP, mail only to the test address) ===")
+        sd = root() / "_test"
+        shutil.rmtree(sd, ignore_errors=True)
+        scratch = sd / dt.datetime.now().strftime("%H%M%S")
+        scratch.mkdir(parents=True, exist_ok=True)
+        _stage_for_test(root(), scratch)
+        _TEST["step"] = "inputs"
+        pre_run_check(scratch)
+        special = special_ctcl_set()
+        deposits, problem, ctcl_name = None, "", ""
+        if special:
+            _TEST["step"] = "CTCL deposit"
+            try:
+                r = step_ctcl(scratch, wait_min=0)               # a test does not wait: it uses what is there now
+                deposits, ctcl_name = r.get("deposits"), Path(r.get("file") or "").name
+            except Exception as e:                               # noqa: BLE001
+                problem = f"{type(e).__name__}: {e}"
+                log("TEST: " + problem)
+        _TEST["step"] = "calculation"
+        res = calculate(scratch, deposits=deposits, special=special if deposits is not None else ())
+        to = [a for a in re.split(r"[;,\s]+", get_settings().get("test_to") or "") if "@" in a] or [TEST_TO_DEFAULT]
+        rows = "".join(f"<tr><td>{o['account']}</td><td align='right'>{o['formula']}</td><td align='right'><b>{o['limit']}</b></td>"
+                       f"<td>{'' if o['in_ctcl'] else 'not in the CTCL file'}</td></tr>" for o in res.get("overrides", []))
+        body = (f"<html><body><p><b>TEST - not sent to the team, not uploaded to Kambala.</b></p>"
+                f"<p>MCX COMMODITY LIMIT FILE built {dt.datetime.now():%d-%m-%Y %H:%M} from today's files: {res['rows']} clients "
+                f"({res['eligible']} passed the 25 lakh test).</p>"
+                + (f"<p>Special clients (limit = DEPOSIT CTCL of <code>{ctcl_name}</code>):</p>"
+                   f"<table border='1' cellpadding='5' cellspacing='0'><tr><th>Client</th><th>Formula limit</th><th>Limit in file</th><th></th></tr>{rows}</table>"
+                   if res.get("overrides") else
+                   (f"<p><b>The special clients were NOT changed: {problem}</b></p>" if problem else
+                    "<p>No special client is in today's file, so nothing was changed.</p>"))
+                + "</body></html>")
+        from core import mcx_cash_report as R
+        R.send_mail(to, [], "[TEST] MCX COMMODITY LIMIT FILE", body, res["txt"], log=log)
+        _TEST = {"status": "done", "started": t0, "finished": _iso(), "by": by, "rows": res["rows"], "mailed_to": ", ".join(to),
+                 "overrides": res.get("overrides", []), "problem": problem, "ctcl_file": ctcl_name}
+        log(f"=== TEST finished - mailed to {', '.join(to)} ===")
+    except Exception as e:                                      # noqa: BLE001
+        msg = str(e) if isinstance(e, PreRunError) else f"{type(e).__name__}: {e}"
+        _TEST = {"status": "failed", "started": t0, "finished": _iso(), "by": by, "error": msg[:600]}
+        log("TEST FAILED: " + msg)
+    finally:
+        _ACTIVE["log_file"] = None
+        if f_log:
+            try:
+                f_log.close()
+            except Exception:
+                pass
+    return dict(_TEST)
+
+
+def request_test(by: str = "", background: bool = True) -> dict:
+    if is_running():
+        raise Busy("A full run is going - wait for it or Stop it.")
+    if not _TEST_LOCK.acquire(blocking=False):
+        raise Busy("A test is already running.")
+
+    def go():
+        try:
+            run_test(by)
+        finally:
+            _TEST_LOCK.release()
+    if background:
+        threading.Thread(target=go, name="mcxcomm-test", daemon=True).start()
+        return {"ok": True, "started": True}
+    go()
+    return {"ok": True, "result": test_info()}
 
 
 # ───────────────────────────── files / status ─────────────────────────────
@@ -1487,7 +1781,9 @@ def status() -> dict:
             "mailed": bool(st.get("mailed")), "uploaded": bool(st.get("uploaded")),
             "alert_sent": bool(st.get("alert_sent")), "alert_reason": st.get("alert_reason", ""),
             "auto": bool(set_["auto"]), "auto_tried": bool(st.get("auto_tried")), "needs_password": s == "done" and not running,
-            "settings": {k: set_[k] for k in ("auto", "delay_s", "ftp_enabled", "mail_day", "alert_numbers")},
+            "settings": {k: set_[k] for k in ("auto", "delay_s", "ftp_enabled", "mail_day", "alert_numbers",
+                                              "special_ctcl", "force_com_bas", "ctcl_wait_min", "test_to")},
+            "test": test_info(), "overrides": st.get("overrides") or [], "override_problem": st.get("override_problem", ""),
             "steps": [dict(key=k, label=STEP_LABEL[k], **steps.get(k, {"status": "", "msg": ""}))
-                      for k in ("risk", "kambala", "exclusion", "nmass", "korp", "mail", "tcs", "calc", "email", "ftp", "backup")],
+                      for k in ("risk", "kambala", "exclusion", "nmass", "korp", "mail", "ctcl", "tcs", "calc", "email", "ftp", "backup")],
             "inputs": inputs, "folder": str(root()), "log": recent_log(60)}
