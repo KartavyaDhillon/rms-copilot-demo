@@ -24,8 +24,8 @@ MODES  (file .mail_identity.json in the repo root, or the button in the Process 
     kartavya  always Kartavya + note
     noreply   always noreply (no note)                                                  (the "switch")
 
-SAFETY: if the noreply password is missing or the noreply login is refused, the mail is sent the OLD way (no mail is
-lost) and a line "[MAIL_IDENTITY] ..." is printed. Any error inside this module never stops a mail.
+NO FALLBACK: if the noreply password is missing or the noreply login is refused, the mail is NOT sent (the SMTP login raises
+an error the script reports) and a line "[MAIL_IDENTITY] ..." is printed. A mail meant for noreply never goes out as Kartavya.
 
 noreply SMTP details (same server smtp3.netcore.co.in as today):  NOREPLY_SMTP_USER (default noreply_rms@mastertrust.co.in)
 and NOREPLY_SMTP_PASS in .env.local (or the environment). They are never written to git.
@@ -52,6 +52,11 @@ MARK = "<!--rms-sender-note-->"
 TEXT_MARK = "[rms-sender-note]"
 _lock = threading.Lock()
 
+# FIXED: every mail sent as Kartavya / Sandeep goes out from noreply_rms, whatever .mail_identity.json says and whatever
+# the API is asked.  The Process Center MAIL button is gone, so nobody can switch the sender back by mistake.  (The tests
+# set this to False to exercise the other modes.)
+LOCKED = True
+
 
 # ── settings ──────────────────────────────────────────────────────────────────────────────────────────────────
 def _defaults():
@@ -72,6 +77,8 @@ def get_config():
         pass
     if cfg.get("mode") not in MODES:
         cfg["mode"] = "auto"
+    if LOCKED:
+        cfg["mode"] = "noreply"
     return cfg
 
 
@@ -84,6 +91,8 @@ def _switch_day(cfg):
 
 def effective(cfg=None, today=None):
     """'noreply' or 'kartavya' - who the mail comes from right now."""
+    if LOCKED:
+        return "noreply"
     cfg = cfg or get_config()
     if cfg["mode"] == "noreply":
         return "noreply"
@@ -188,6 +197,8 @@ def describe():
 
 def set_mode(mode, who=""):
     mode = (mode or "").strip().lower()
+    if LOCKED:
+        raise ValueError("The sender is fixed to " + NEW_USER + " and cannot be changed from the console.")
     if mode not in MODES:
         raise ValueError("mode must be one of: " + ", ".join(MODES))
     cfg = {}
@@ -398,27 +409,21 @@ class _Mixin:
     def login(self, user, password, *a, **k):
         if self._rms_skip:
             return super(_Mixin, self).login(user, password, *a, **k)
-        try:
-            cfg = get_config()
-            if effective(cfg) == "noreply" and _is_old(user, cfg):
-                nu, npw = noreply_creds(cfg)
-                if npw:
-                    try:
-                        r = super(_Mixin, self).login(nu, npw, *a, **k)
-                        self._rms_swapped, self._rms_user = True, nu
-                        return r
-                    except smtplib.SMTPAuthenticationError as e:
-                        _log(f"noreply login refused ({e.smtp_code}) - sending as {user} this time")
-                        try:
-                            self.ehlo()
-                        except Exception:
-                            pass
-                else:
-                    _log("NOREPLY_SMTP_PASS is not set - sending as " + str(user) + " this time")
-        except smtplib.SMTPException:
-            raise
-        except Exception as e:                               # never let this module break a mail
-            _log(f"login hook skipped: {type(e).__name__}: {e}")
+        cfg = get_config()
+        if effective(cfg) == "noreply" and _is_old(user, cfg):
+            # NO fallback: a mail that must go out as noreply is NEVER sent as Kartavya / Sandeep. If the noreply password
+            # is missing or the login is refused, the login fails (an SMTP error the script reports) and the mail is not sent.
+            nu, npw = noreply_creds(cfg)
+            if not npw:
+                _log("NOREPLY_SMTP_PASS is not set - the mail was NOT sent")
+                raise smtplib.SMTPAuthenticationError(535, b"The noreply password (NOREPLY_SMTP_PASS) is not set - the mail was NOT sent")
+            try:
+                r = super(_Mixin, self).login(nu, npw, *a, **k)
+            except smtplib.SMTPAuthenticationError as e:
+                _log(f"noreply login refused ({e.smtp_code}) - the mail was NOT sent")
+                raise
+            self._rms_swapped, self._rms_user = True, nu
+            return r
         return super(_Mixin, self).login(user, password, *a, **k)
 
     def send_message(self, msg, from_addr=None, to_addrs=None, *a, **k):

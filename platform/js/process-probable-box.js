@@ -1287,7 +1287,7 @@
   }
 
   var MS15_WA_KEY = 'MS15_SHORTAGE_WA_TO';
-  var MS15_WA_MAX = 10;
+  var MS15_WA_MAX = 50;
   var CTCL_WA_KEY = 'CTCL_SHORTFALL_WA_TO';
   var CTCL_WA_MAX = 10;
   // Per-zone recipient lists — each saved independently; a zone left empty
@@ -1305,21 +1305,39 @@
   // "•••last4" entries, a "+" to reveal/add, a "−" per row to remove one.
   function ms15WaConfigPrompt(pw) {
     fetch(API + '/ms15/shortage-wa-config').then(function (r) { return r.json(); }).then(function (cfg) {
-      if (typeof window.saShowModal !== 'function' || typeof window.saListFieldCollapsed !== 'function') { return; }
-      window._saListState = window._saListState || {};
-      window._saListState[MS15_WA_KEY] = (cfg.to || '').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
-
-      var rows = window.saListFieldCollapsed(MS15_WA_KEY, 'MARGIN SHORTAGE IMAGE RECIPIENTS', '9811122233 (10-digit number)', 'phone');
-      rows += '<div style="font-size:11px;color:var(--dim);margin:-6px 0 16px">Up to ' + MS15_WA_MAX + ' numbers. Type just the 10-digit number — +91 is added automatically. ' +
-              'Not the same list as the per-client alerts (those look up each client\'s own mobile automatically).</div>';
-      rows += '<button class="sa-save" style="width:100%" onclick="_ms15SaveWaNumbers()">Save changes</button><div class="sa-msg" id="ms15WaMsg"></div>';
+      if (typeof window.saShowModal !== 'function') { return; }
+      // Same look as the other recipient windows (Short Allocation / PROBABLE): one card, plain box, comma-separated.
+      var esc = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); };
+      var cur = (cfg.to || '').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
+      var rows = '<div style="font-size:12.5px;color:var(--muted);margin-bottom:12px">Who receives the <b>MARGIN SHORTAGE ALERT</b> picture (an internal team list — not clients). ' +
+                 'Comma-separated or one per line, up to <b>' + MS15_WA_MAX + '</b> numbers. Type just the 10-digit number — +91 is added automatically. ' +
+                 'A blank box is saved as empty (no recipient).</div>';
+      rows += '<div style="border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px">' +
+              '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px"><div style="font-weight:650">Margin Shortage image recipients</div>' +
+              '<div id="ms15WaCount" style="font-size:11.5px;color:var(--dim)"></div></div>' +
+              '<div class="sa-field" style="margin-bottom:0"><label>Numbers</label>' +
+              '<textarea id="ms15WaBox" rows="5" placeholder="9811122233, 9876543210" style="width:100%;font-family:var(--mono);font-size:12.5px" ' +
+              'oninput="_ms15WaCount()">' + esc(cur.join(', ')) + '</textarea></div></div>';
+      rows += '<div style="font-size:11px;color:var(--dim);margin:0 0 14px">Not the same list as the per-client alerts (those look up each client\'s own mobile automatically).</div>';
+      rows += '<button class="sa-save" style="width:100%" onclick="_ms15SaveWaNumbers()">Save</button><div class="sa-msg" id="ms15WaMsg"></div>';
 
       window.saShowModal('📱 WhatsApp numbers — Margin Shortage Alert', rows);
-      window.saListUpdateSummary(MS15_WA_KEY);
+
+      var _ms15WaList = function () {                 // what is in the box -> clean list (a "#Name" after a number is ignored)
+        var t = (document.getElementById('ms15WaBox') || {}).value || '';
+        return t.split(/[,\n;]+/).map(function (v) { return v.split('#')[0].trim(); }).filter(function (v) { return v !== ''; });
+      };
+      window._ms15WaCount = function () {
+        var el = document.getElementById('ms15WaCount'); if (!el) return;
+        var n = _ms15WaList().length;
+        el.textContent = n + ' / ' + MS15_WA_MAX;
+        el.style.color = n > MS15_WA_MAX ? 'var(--red)' : 'var(--dim)';
+      };
+      window._ms15WaCount();
 
       window._ms15SaveWaNumbers = function () {
         var msg = document.getElementById('ms15WaMsg');
-        var raw = (window._saListState[MS15_WA_KEY] || []).map(function (v) { return (v || '').trim(); }).filter(function (v) { return v !== ''; });
+        var raw = _ms15WaList();
         if (raw.length > MS15_WA_MAX) {
           if (msg) msg.innerHTML = '<span style="color:var(--red)">✕ Maximum ' + MS15_WA_MAX + ' numbers allowed — remove ' + (raw.length - MS15_WA_MAX) + ' before saving.</span>';
           return;

@@ -1025,24 +1025,44 @@ def _scr_set(**kw):
 
 
 def screener_once(symbol: str, by="", send=True, sleep=time.sleep, smtp_factory=None, session=None) -> dict:
-    """Make <SYMBOL>_SCREENER.xlsx and e-mail it (rms_del by default). Runs in the calling thread."""
+    """Make <SYMBOL>_SCREENER.xlsx for ONE company or several (comma-separated) and e-mail them in ONE mail (rms_del by default).
+    A company that cannot be read is named in the result; the others are still made and sent. Runs in the calling thread."""
     from core import enterprise_risk_calc as calc
     sym = (symbol or "").strip().upper()
     try:
-        sym = calc.valid_symbol(symbol)
+        syms = calc.valid_symbols(symbol)
+        sym = ", ".join(syms)
         _scr_set(symbol=sym, status="running", msg="logging in to screener.in…", at=_iso(), by=by, file="")
-        out = screener_dir() / f"{sym}_SCREENER.xlsx"
         sess = session or new_session()
-        _scr_set(msg="reading the company page…")
-        calc.one_symbol_file(out, sym, sess, sleep=sleep, log=log, check=_check_cancel)
+        made, failed = [], []
+        for i, s1 in enumerate(syms, 1):
+            _check_cancel()
+            _scr_set(msg=f"reading {s1} ({i} of {len(syms)})…" if len(syms) > 1 else "reading the company page…")
+            out = screener_dir() / f"{s1}_SCREENER.xlsx"
+            try:
+                calc.one_symbol_file(out, s1, sess, sleep=sleep, log=log, check=_check_cancel)
+                made.append(out)
+            except Cancelled:
+                raise
+            except Exception as e1:                              # noqa: BLE001
+                m1 = str(e1) if isinstance(e1, calc.CalcError) else f"{type(e1).__name__}: {e1}"
+                failed.append((s1, m1))
+                log(f"screener {s1} FAILED: {m1}")
+        if not made:
+            raise calc.CalcError("; ".join(f"{s1}: {m1}" for s1, m1 in failed)[:280])
         sent = ""
         if send:
             to, cc = recipients("SCREENER")
-            send_files(f"Screener - {sym} | {dt.datetime.now():%d-%m-%Y}", f"Dear Team,<br><br>Please find attached the screener data of <b>{sym}</b>.<br><br>{_sig()}",
-                       [out], to, cc, sleep=sleep, smtp_factory=smtp_factory)
+            names = ", ".join(p.name[:-len("_SCREENER.xlsx")] for p in made)
+            send_files(f"Screener - {names if len(names) <= 80 else str(len(made)) + ' companies'} | {dt.datetime.now():%d-%m-%Y}",
+                       f"Dear Team,<br><br>Please find attached the screener data of <b>{names}</b>.<br><br>{_sig()}",
+                       made, to, cc, sleep=sleep, smtp_factory=smtp_factory)
             sent = ", ".join(to)
-        _scr_set(status="done", msg=("e-mailed to " + sent) if sent else "file made", file=str(out), at=_iso())
-        return {"ok": True, "file": str(out), "sent_to": sent}
+        msg = (("e-mailed to " + sent) if sent else "file made") + (f" ({len(made)} file(s))" if len(syms) > 1 else "")
+        if failed:
+            msg += " - NOT made: " + "; ".join(f"{s1} ({m1[:60]})" for s1, m1 in failed)
+        _scr_set(status="done", msg=msg[:300], file=str(made[0]), at=_iso())
+        return {"ok": True, "file": str(made[0]), "files": [str(p) for p in made], "failed": failed, "sent_to": sent}
     except Cancelled:
         _scr_set(status="stopped", msg="Stopped.", at=_iso())
         return {"ok": False, "stopped": True}
@@ -1056,7 +1076,7 @@ def screener_once(symbol: str, by="", send=True, sleep=time.sleep, smtp_factory=
 def request_screener(symbol: str, by="") -> dict:
     from core import enterprise_risk_calc as calc
     try:
-        sym = calc.valid_symbol(symbol)
+        sym = ", ".join(calc.valid_symbols(symbol))
     except calc.CalcError as e:
         raise ValueError(str(e))
     if not _SCR_LOCK.acquire(blocking=False):

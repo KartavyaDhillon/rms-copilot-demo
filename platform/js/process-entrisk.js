@@ -356,17 +356,18 @@
   };
   window.entScreener = function () {
     modal('🔍 ' + TITLE + ' - screener',
-      '<div style="font-size:12.5px;color:var(--muted);line-height:1.6;margin-bottom:12px">Type the symbol of any company (e.g. <b>TCS</b>, <b>M&amp;M</b>, <b>BAJAJ-AUTO</b>). Its screener.in data is made as <b>&lt;SYMBOL&gt;_SCREENER.xlsx</b> and e-mailed to the Screener address (Email To / CC, <b>rms_del@mastertrust.co.in</b> by default). It runs only when you press the button.</div>' +
-      '<div style="display:flex;gap:10px;margin-bottom:12px"><input type="text" id="entSym" class="ent-in" style="flex:1;text-transform:uppercase" maxlength="25" placeholder="Company symbol" onkeydown="if(event.key===\'Enter\')entScrGo()">' +
+      '<div style="font-size:12.5px;color:var(--muted);line-height:1.6;margin-bottom:12px">Type the symbol of any company (e.g. <b>TCS</b>, <b>M&amp;M</b>, <b>BAJAJ-AUTO</b>). Its screener.in data is made as <b>&lt;SYMBOL&gt;_SCREENER.xlsx</b> and e-mailed to the Screener address (Email To / CC, <b>rms_del@mastertrust.co.in</b> by default). It runs only when you press the button.<br>' +
+      '<b>More than one company:</b> separate the symbols with a comma, e.g. <b>TCS, INFY, M&amp;M</b>. One file is made for each, and all of them come in the same e-mail.</div>' +
+      '<div style="display:flex;gap:10px;margin-bottom:12px"><input type="text" id="entSym" class="ent-in" style="flex:1;text-transform:uppercase" maxlength="1500" placeholder="Company symbol(s), separated by commas" onkeydown="if(event.key===\'Enter\')entScrGo()">' +
       '<button class="sa-save" id="entScrBtn" data-no-busy="1" style="min-width:170px" onclick="entScrGo()">Make &amp; e-mail</button></div><div id="entScrRes"></div>');
     var el = $('entSym'); if (el) el.focus();
   };
   window.entScrGo = function () {
     var sym = ($('entSym').value || '').trim().toUpperCase();
-    if (!sym) { okBox('Symbol needed', 'Type a company symbol first.', 'err'); return; }
+    if (!sym) { okBox('Symbol needed', 'Type a company symbol first (several: separate them with commas).', 'err'); return; }
     S.scrSeen = (S.data && S.data.screener && S.data.screener.at) || '';
     post(BASE + '/screener', { symbol: sym }).then(function (j) {
-      if (j && j.ok) { toast('Screener started for ' + sym + ' - the result comes as a popup.'); scrPoll(sym, 0); }
+      if (j && j.ok) { var started = j.started || sym; toast('Screener started for ' + started + ' - the result comes as a popup.'); scrPoll(started, 0); }
       else okBox('Could not start', (j && (j.error || j.detail)) || 'Failed.', 'err');
     });
   };

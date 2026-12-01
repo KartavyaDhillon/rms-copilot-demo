@@ -225,6 +225,25 @@ class Screener(Env):
         self.assertFalse(bad["ok"])
         self.assertEqual(m.status()["screener"]["status"], "failed")
 
+    def test_several_symbols_one_mail_and_a_bad_one_does_not_stop_the_rest(self):
+        from core import enterprise_risk_calc as calc
+        m = self.m
+        self.assertEqual(calc.valid_symbols(" tcs, INFY;m&m\n tcs "), ["TCS", "INFY", "M&M"])      # upper-case, deduplicated
+        for bad in ("", " , ", "TCS, A B", "TCS,../x"):
+            with self.assertRaises(calc.CalcError):
+                calc.valid_symbols(bad)
+        FakeSmtp.sent = []
+        m.new_session = lambda: FakeSession(fail=("/BADCO/",))
+        r = m.screener_once("TCS, badco, INFY", "tester", sleep=lambda s: None, smtp_factory=FakeSmtp)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual([Path(f).name for f in r["files"]], ["TCS_SCREENER.xlsx", "INFY_SCREENER.xlsx"])
+        self.assertEqual(r["failed"][0][0], "BADCO")
+        self.assertEqual(len(FakeSmtp.sent), 1)                                                    # ONE mail
+        self.assertEqual(FakeSmtp.sent[0][1], ["TCS_SCREENER.xlsx", "INFY_SCREENER.xlsx"])
+        st = m.status()["screener"]
+        self.assertEqual(st["status"], "done")
+        self.assertIn("BADCO", st["msg"])
+
     def test_request_screener_validates_and_refuses_a_second_at_once(self):
         m = self.m
         with self.assertRaises(ValueError):

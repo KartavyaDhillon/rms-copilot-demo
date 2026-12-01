@@ -6279,8 +6279,8 @@ def ms15_shortage_wa_config_set(to: str = "", password: str = ""):
         return {"ok": False, "error": "Wrong password"}
     numbers = [_ms15_normalize_wa_number(n) for n in to.split(",")]
     numbers = [n for n in numbers if n]
-    if len(numbers) > 10:
-        return {"ok": False, "error": "Maximum 10 numbers allowed"}
+    if len(numbers) > 50:
+        return {"ok": False, "error": "Maximum 50 numbers allowed"}
     from core.pipeline_box import _write_env as _mwc_write
     _mwc_write({"MS15_SHORTAGE_WA_TO": ",".join(numbers)})
     return {"ok": True}

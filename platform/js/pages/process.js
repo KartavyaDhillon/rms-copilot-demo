@@ -77,7 +77,6 @@
         '<div class="pc-bar"><div class="l"><span id="pcFilt" style="display:none;gap:8px;align-items:center;font-size:12.5px"></span></div>' +
         '<div style="display:flex;gap:8px">' +
         '<button class="btn sm ghost pc-tcs" id="pcTcs" data-state="unknown" title="Who is using the TCS BANCS (MCX eclear) login right now, and who is next. Click for details."><span class="dot"></span><span class="lbl">TCS BANCS</span><b id="pcTcsState">\u2026</b></button>' +
-        '<button class="btn sm ghost" id="pcMail" title="Who the console\'s e-mails are sent from: Kartavya (with the moving-to-noreply note) or noreply_rms. Click to change.">\u2709 MAIL <b id="pcMailState">\u2026</b></button>' +
         '<button class="btn sm ghost" id="pcAuto" title="Automatic captcha and RSA-token filling, and the low-balance e-mail">\u26a1 AUTOFILL</button>' +
         '<button class="btn sm primary" id="pcCommon" style="font-weight:700" title="Upload today\'s HOLDING and RISK_REPORT files">' + RMS.icon("download") + " Upload Common Files</button>" +
         '<button class="btn sm ghost" id="pcContacts" title="Employee leaving? Replace or delete a phone number / e-mail everywhere it is used. Password protected.">\ud83d\udcc7 Change email / number</button></div></div>' +
@@ -88,7 +87,6 @@
       $("#pcFrame").addEventListener("load", () => { if (RMS.pcApply) RMS.pcApply(""); });   // a reloaded console shows everything again
       captchaAutoInit();
       tcsInit();
-      mailIdInit();
       booted = true;
     },
   };

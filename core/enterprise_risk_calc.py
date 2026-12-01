@@ -536,6 +536,28 @@ def one_symbol_file(path, symbol: str, session, sleep=time.sleep, log=print, che
     return path
 
 
+MAX_SCREENER_SYMBOLS = 100
+
+
+def valid_symbols(text: str) -> list:
+    """'tcs, m&m;BAJAJ-AUTO' -> ['TCS', 'M&M', 'BAJAJ-AUTO'] : separated by commas (or ; or new lines), upper-cased, each checked,
+    a symbol typed twice is made once.  Raises CalcError naming the first bad entry."""
+    parts = [p.strip() for p in re.split(r"[,;\n\r]+", text or "") if p.strip()]
+    if not parts:
+        raise CalcError("enter a company symbol like TCS, M&M or BAJAJ-AUTO (several: separate them with commas)")
+    out = []
+    for p in parts:
+        try:
+            s = valid_symbol(p)
+        except CalcError:
+            raise CalcError(f"'{p[:30]}' is not a valid symbol - use letters / digits / & - _ only, one company per comma")
+        if s not in out:
+            out.append(s)
+    if len(out) > MAX_SCREENER_SYMBOLS:
+        raise CalcError(f"too many symbols ({len(out)}) - up to {MAX_SCREENER_SYMBOLS} at a time")
+    return out
+
+
 def valid_symbol(s: str) -> str:
     """Upper-case NSE symbol, letters / digits / & - _ only (it goes into a web address and a file name)."""
     s = (s or "").strip().upper()

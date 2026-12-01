@@ -13,6 +13,8 @@ from unittest import mock
 
 from core import mail_identity as mi
 
+mi.LOCKED = False        # the tests below exercise every mode; LockedSender (at the end) checks the fixed noreply behaviour
+
 OLD, NEW = mi.OLD_USER, mi.NEW_USER
 
 
@@ -155,21 +157,19 @@ class Wrapper(Base):
         self.assertEqual(s.sent[0][0], NEW)
         self.assertIn("Reply-To: " + OLD, s.sent[0][1])
 
-    def test_noreply_password_missing_falls_back_to_old_sender(self):
+    def test_noreply_password_missing_mail_is_not_sent(self):
         mi.set_mode("noreply")
-        with mock.patch.object(mi, "_env", return_value=""):
-            s = self.send(html_msg())
-        self.assertEqual(s.logins, [OLD])
-        self.assertEqual(s.sent[0][0], OLD)
-        self.assertNotIn("safe sender", s.sent[0][1])
+        with mock.patch.object(mi, "_env", return_value=""), mock.patch.object(mi, "_saved_password", return_value=""):
+            with self.assertRaises(smtplib.SMTPAuthenticationError):
+                self.send(html_msg())
+        self.assertTrue(all(s.logins == [] and s.sent == [] for s in FakeSMTP.log))      # nothing logged in as Kartavya, nothing sent
 
-    def test_noreply_login_refused_falls_back_and_mail_is_still_sent(self):
+    def test_noreply_login_refused_mail_is_not_sent(self):
         mi.set_mode("noreply")
         FakeSMTP.refuse_noreply = True
-        s = self.send(html_msg())
-        self.assertEqual(s.logins, [OLD])
-        self.assertEqual(len(s.sent), 1)
-        self.assertEqual(s.sent[0][0], OLD)
+        with self.assertRaises(smtplib.SMTPAuthenticationError):
+            self.send(html_msg())
+        self.assertTrue(all(OLD not in s.logins and s.sent == [] for s in FakeSMTP.log))
 
     def test_other_senders_never_touched(self):
         for mode in ("kartavya", "noreply"):
@@ -309,3 +309,28 @@ class Wrapper(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LockedSender(unittest.TestCase):
+    """The MAIL button is gone: the sender is fixed to noreply whatever the config file or the API says."""
+
+    def setUp(self):
+        self.p = [mock.patch.object(mi, "LOCKED", True), mock.patch.object(mi, "CONF_FILE", Path(tempfile.mkdtemp()) / "c.json")]
+        for x in self.p:
+            x.start()
+
+    def tearDown(self):
+        for x in reversed(self.p):
+            x.stop()
+
+    def test_config_file_cannot_bring_kartavya_back(self):
+        mi.CONF_FILE.write_text('{"mode": "kartavya"}', encoding="utf-8")
+        self.assertEqual(mi.get_config()["mode"], "noreply")
+        self.assertEqual(mi.effective(), "noreply")
+        self.assertEqual(mi.effective(mi.get_config(), date(2020, 1, 1)), "noreply")
+
+    def test_api_cannot_change_it(self):
+        for m in ("kartavya", "auto", "noreply"):
+            with self.assertRaises(ValueError):
+                mi.set_mode(m)
+        self.assertEqual(mi.describe()["effective"], "noreply")
