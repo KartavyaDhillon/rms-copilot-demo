@@ -40,7 +40,7 @@ class Plan(Base):
     def test_counts_match_the_real_day_folder(self):
         from collections import Counter
         c = Counter(i["group"] for i in F.plan(D))
-        self.assertEqual(dict(c), {"nse_cm": 16, "nse_fo": 15, "nse_co": 22, "nse_cd": 2, "mcx": 11,
+        self.assertEqual(dict(c), {"nse_cm": 20, "nse_fo": 19, "nse_co": 22, "nse_cd": 2, "mcx": 11,
                                    "ncdex_end": 1, "ncdex_peak": 8, "epi": 1})
         names = {i.get("name") for i in F.plan(D)}
         self.assertIn("C_CC02_06436_29102026.csv", names)
@@ -57,7 +57,13 @@ class Plan(Base):
         self.assertEqual(g["nse_cm"]["found"], 1)
         self.assertEqual(g["ncdex_end"]["found"], 1)
         self.assertEqual(g["epi"]["found"], 0)
-        self.assertEqual(st["total"], 76)
+        self.assertEqual(st["total"], 54)                # 84 planned - 8 optional CM/FO i05-i08 - 22 optional CO files
+        self.assertEqual(g["nse_co"]["total"], 0)        # CO files are never compulsory
+
+    def test_missing_co_files_are_not_a_failure(self):
+        co = [i for i in F.plan(D) if i["group"] == "nse_co"]
+        self.assertEqual(len(co), 22)
+        self.assertTrue(all(i["optional"] for i in co))
 
     def test_folder_is_inside_the_console_data_folder(self):
         with mock.patch.dict(os.environ, {"FILES76_DIR": "", "SCHED_DATA_ROOT": str(self.tmp / "data")}):
