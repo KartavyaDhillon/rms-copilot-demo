@@ -812,7 +812,7 @@ def record_of(rec: dict) -> dict:
 # ==========================================================================
 # 📗 Employee_Resign.xlsx  (saved next to the script, never attached to the mail)
 # ==========================================================================
-REPLY_PARSER = 5                   # bump when reply parsing changes: mailbox is then re-read once
+REPLY_PARSER = 6                  # bump when reply parsing changes: mailbox is then re-read once
 
 
 def norm(text: str) -> str:
@@ -979,6 +979,57 @@ def parse_reply_tables(page: str) -> dict:
     return result
 
 
+ACCT_HEADS = {"accountid", "accountno", "accountnumber", "accountcode", "tradingcode", "tradingaccount", "tradingac", "tradingacc",
+              "clientcode", "clientid", "clientac", "ucc", "uccode", "code", "accid", "acid"}
+NAME_HEADS = {"clientname", "name", "accountname", "nameofclient", "customername", "holdername"}
+
+
+def _name_tokens(s: str) -> set:
+    return {t for t in re.sub(r"[^a-z ]", " ", (s or "").lower()).split() if len(t) > 1}
+
+
+def same_person(a: str, b: str) -> bool:
+    """'MADHUSUDAN RAWANI' vs 'Madhusudan Rawani' (any order, a middle name more or less)."""
+    ta, tb = _name_tokens(a), _name_tokens(b)
+    if not ta or not tb:
+        return False
+    common = len(ta & tb)
+    return common >= min(2, len(ta), len(tb)) and common * 3 >= min(len(ta), len(tb)) * 2
+
+
+def parse_code_tables_by_name(page: str, sent: dict) -> dict:
+    """Manohar's other way of answering: a table WITHOUT an Emp ID column - 'Account ID | Client Name | PAN No' - listing the
+    trading codes he found. The row belongs to the employee whose NAME is the client name (Madhusudan Rawani's own code).
+    -> {EMP ID: {"Trading a/c": "CODE1, CODE2"}}. Rows whose name matches nobody we mailed are left alone."""
+    out: dict[str, list] = {}
+    clean = lambda c: re.sub(r"\s+", " ", c.get_text(" ", strip=True))
+    for table in BeautifulSoup(page, "html.parser").find_all("table"):
+        trs = table.find_all("tr")
+        if len(trs) < 2:
+            continue
+        header = [clean(c) for c in trs[0].find_all(["th", "td"])]
+        hn = [norm(h) for h in header]
+        if any(h in EMP_NORM for h in hn):
+            continue                                        # normal tables are read by parse_reply_tables
+        ia = next((i for i, h in enumerate(hn) if h in ACCT_HEADS), None)
+        inm = next((i for i, h in enumerate(hn) if h in NAME_HEADS), None)
+        if ia is None or inm is None:
+            continue
+        for tr in trs[1:]:
+            cells = [clean(c) for c in tr.find_all(["td", "th"])]
+            if len(cells) <= max(ia, inm):
+                continue
+            code, who = cells[ia].strip().upper(), cells[inm].strip()
+            if not CODE_RE.fullmatch(code):
+                continue
+            for emp, v in sent.items():
+                if same_person(who, v.get("name", "")):
+                    if code not in out.setdefault(emp.upper(), []):
+                        out[emp.upper()].append(code)
+                    break
+    return {emp: {"Trading a/c": ", ".join(codes)} for emp, codes in out.items()}
+
+
 def parse_reply(msg, sent: dict) -> dict:
     """What did the person ADD to our table? Compared with what we sent:
     - any column that is not one of ours (e.g. 'S/F AMOUNT', 'Terminal Id Status', 'trading a/c')
@@ -998,6 +1049,11 @@ def parse_reply(msg, sent: dict) -> dict:
                     changes.setdefault(emp, {})[head] = val
             elif n not in STANDARD_NORM:
                 changes.setdefault(emp, {})[head] = val
+    if page and not changes:
+        for emp, cols in parse_code_tables_by_name(cut_quoted_html(page), sent).items():
+            changes.setdefault(emp, {}).update(cols)
+        if changes:
+            tables = {**tables, **{e: {} for e in changes}}
     if plain:
         text = cut_quoted_text(plain)
     else:

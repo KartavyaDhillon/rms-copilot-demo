@@ -90,6 +90,27 @@ class Lib(unittest.TestCase):
         one = L.rows_from_text("Anuj", "Terminal closed", "Terminal closed", ["E9"])
         self.assertEqual(one, {"E9": {"Terminal Id Status": "Terminal closed"}})
 
+    def test_manohar_account_table_without_emp_id(self):
+        """'below mention trading code found' + table Account ID | Client Name | PAN No (no Emp ID column)."""
+        from email.message import EmailMessage
+        html = ("<p>below mention trading code found</p><table><tr><td>Account ID</td><td>Client Name</td><td>PAN No</td></tr>"
+                "<tr><td>6KZZ2334</td><td>MADHUSUDAN RAWANI</td><td>AGOPR7260D</td></tr>"
+                "<tr><td>7ABC1234</td><td>Somebody Else</td><td>ABCDE1234F</td></tr></table>"
+                "<hr><p>From: sandeep.kumar2@mastertrust.co.in</p><table><tr><td>Emp ID</td><td>Name</td></tr>"
+                "<tr><td>M0214683</td><td>Madhusudan Rawani</td></tr></table>")
+        m = EmailMessage()
+        m["Subject"] = "RE: Employee Clearance"
+        m.set_content("x")
+        m.add_alternative(html, subtype="html")
+        sent = {"M0214683": {"name": "Madhusudan Rawani", "record": {}}, "M0214298": {"name": "Dheeraj Gupta", "record": {}}}
+        p = L.parse_reply(m, sent)
+        self.assertEqual(p["status"], "table")
+        self.assertEqual(p["rows"], {"M0214683": {"Trading a/c": "6KZZ2334"}})
+        self.assertEqual(L.pick_cell(p["rows"]["M0214683"], "Manohar"), "6KZZ2334")
+        self.assertEqual(L.parse_manohar("6KZZ2334")[0], ["6KZZ2334"])
+        self.assertTrue(L.same_person("RAWANI MADHUSUDAN", "Madhusudan Rawani"))
+        self.assertFalse(L.same_person("Anil Chaubey", "Anil Kumar"))
+
     def test_one_table_reply_covers_two_mails(self):
         state = {"sent": {}, "batches": [
             {"message_id": None, "sent_at": "2026-11-02 10:00:58", "keys": ["M1"], "replies": {}},
