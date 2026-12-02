@@ -36,6 +36,12 @@ MAIL_TO = [m.strip() for m in os.getenv("MAIL_TO", "").split(",") if m.strip()]
 MAIL_CC = [m.strip() for m in os.getenv("MAIL_CC", "").split(",") if m.strip()]
 
 
+def clean_wa_number(s):
+    """'+919990704799 #Deepak' -> '+919990704799'. The '#Name' label some lists carry is for people, not for WhatsApp:
+    sent as part of the number it is accepted by the API but never delivered."""
+    return "".join(ch for ch in str(s or "").split("#")[0] if ch.isdigit() or ch == "+")
+
+
 def _upload(image_path):
     """Upload one image, return (media_id, error)."""
     try:
@@ -62,6 +68,10 @@ def send_whatsapp(image_path, caption, recipients):
     today = datetime.now().strftime("%d-%m-%Y")
     results = []
     for to in recipients:
+        to = clean_wa_number(to)
+        if len(to.lstrip("+")) < 10:
+            results.append({"to": to or "?", "ok": False, "detail": "not a valid phone number"})
+            continue
         try:
             payload = {"to": to, "type": "template", "source": "external",
                 "template": {"name": WA_TEMPLATE, "language": {"code": "en"},

@@ -126,6 +126,17 @@ ZONE_WA_ENV_KEYS = {
 }
 
 
+def _wa_list(raw):
+    """'+919810247543, +919990704799 #Deepak' -> ['+919810247543', '+919990704799']. The '#Name' label is for people:
+    sent as part of the number it is accepted by WhatsApp's API but never delivered (that was Deepak's missing image)."""
+    out = []
+    for part in re.split(r"[,;\n]+", raw or ""):
+        n = "".join(ch for ch in part.split("#")[0] if ch.isdigit() or ch == "+")
+        if len(n.lstrip("+")) >= 10 and n not in out:
+            out.append(n)
+    return out
+
+
 def _whatsapp_numbers():
     """Default/fallback recipient list for the dashboard sends — CTCL_SHORTFALL_WA_TO
     (set via the dashboard's password-protected "📱 WhatsApp numbers" button, same
@@ -134,7 +145,7 @@ def _whatsapp_numbers():
     _whatsapp_zone_numbers below)."""
     raw = os.getenv("CTCL_SHORTFALL_WA_TO", "").strip()
     if raw:
-        return [n.strip() for n in raw.split(",") if n.strip()]
+        return _wa_list(raw)
     return WHATSAPP_NUMBERS
 
 
@@ -146,7 +157,7 @@ def _whatsapp_zone_numbers(zone_label):
     if env_key:
         raw = os.getenv(env_key, "").strip()
         if raw:
-            return [n.strip() for n in raw.split(",") if n.strip()]
+            return _wa_list(raw)
     return _whatsapp_numbers()
 
 # ---- Email (SMTP) ----
