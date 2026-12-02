@@ -93,7 +93,7 @@ def _files70_ran_today(f, today):
                 continue
             at = str(r.get("finished") or "")
             if at[:10] == today.isoformat() and at > best_at:
-                best, best_at = r, at
+                best, best_at = f.normalize_result(r), at
     except Exception:
         pass
     return best

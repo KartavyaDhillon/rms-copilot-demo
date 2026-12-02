@@ -58,7 +58,22 @@ class Plan(Base):
         self.assertEqual(g["ncdex_end"]["found"], 1)
         self.assertEqual(g["epi"]["found"], 0)
         self.assertEqual(st["total"], 54)                # 84 planned - 8 optional CM/FO i05-i08 - 22 optional CO files
-        self.assertEqual(g["nse_co"]["total"], 0)        # CO files are never compulsory
+        self.assertEqual((g["nse_co"]["found"], g["nse_co"]["total"], g["nse_co"]["absent"]), (0, 22, 22))
+
+    def test_co_shows_19_of_22_and_old_failed_result_turns_ok(self):
+        for i in F.plan(D):
+            if i["group"] == "nse_co" and i["name"] and "_P_1530" not in i["name"]:
+                continue
+        for n in ("Margin_NCL_CO_0_CM_06436_20261029_P_1530.csv", "O_CC02_06436_29102026.CSV"):
+            self.put("CO/" + n)
+        g = {x["key"]: x for x in F.status(D)["groups"]}["nse_co"]
+        self.assertEqual((g["found"], g["total"], g["absent"]), (2, 22, 20))
+        co = [i["name"] for i in F.plan(D) if i["group"] == "nse_co"][:3]
+        r = F.normalize_result({"date": "29-10-2026", "ok": False, "errors": {}, "missing": co})
+        self.assertTrue(r["ok"])
+        r = F.normalize_result({"date": "29-10-2026", "ok": False, "errors": {}, "missing": co + ["EPI.xlsx"]})
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["missing"], ["EPI.xlsx"])
 
     def test_missing_co_files_are_not_a_failure(self):
         co = [i for i in F.plan(D) if i["group"] == "nse_co"]

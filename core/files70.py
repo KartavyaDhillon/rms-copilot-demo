@@ -251,19 +251,24 @@ def status(d: Optional[dt.date] = None) -> dict:
     items = plan(d)
     for key, label, sub in GROUPS:
         files = []
+        absent = 0
         for it in items:
             if it["group"] != key:
                 continue
             p = find(it, base, cache)
             if it.get("optional") and not p:
-                continue                       # an optional file that has not come is neither missing nor counted
+                absent += 1                    # an optional file that has not come is neither missing nor counted
+                continue
             files.append({"name": p.name if p else (it.get("name") or it.get("label")), "present": bool(p),
                           "size": p.stat().st_size if p else 0})
         n = sum(1 for f in files if f["present"])
         found_all += n
         total_all += len(files)
-        groups.append({"key": key, "label": label, "folder": sub or "(day folder)", "found": n, "total": len(files),
-                       "files": files})
+        g = {"key": key, "label": label, "folder": sub or "(day folder)", "found": n, "total": len(files), "files": files}
+        if key == "nse_co":                    # the exchange does not give all CO files every day: show 19 / 22 + "3 not given"
+            g["total"] = len(files) + absent
+            g["absent"] = absent
+        groups.append(g)
     eod = sorted(_listing(base / EODSAR).values())
     job = job_status()
     return {"date": dstr(d), "iso": d.isoformat(), "default_iso": default_date().isoformat(), "folder": str(base),
@@ -271,9 +276,25 @@ def status(d: Optional[dt.date] = None) -> dict:
             "eodsar": {"found": len(eod), "total": 6, "files": eod}, "job": job, "last": _last_result(d), "auto": auto_info()}
 
 
+def normalize_result(r: dict) -> dict:
+    """A result saved before CO files became optional says 'failed' only because of CO files the exchange did not give.
+    Drop those from its missing list and, if nothing else is wrong, make it a success."""
+    try:
+        if not r or r.get("ok") or r.get("errors") or not r.get("missing"):
+            return r
+        opt = {(i.get("name") or "").lower() for i in plan(parse_date(r["date"])) if i.get("optional")}
+        rest = [m for m in r["missing"] if str(m).lower() not in opt]
+        r = dict(r, missing=rest)
+        if not rest:
+            r["ok"] = True
+    except Exception:
+        pass
+    return r
+
+
 def _last_result(d: dt.date) -> dict:
     try:
-        return json.loads((LOG_DIR / f"last_{dstr(d)}.json").read_text(encoding="utf-8"))
+        return normalize_result(json.loads((LOG_DIR / f"last_{dstr(d)}.json").read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return {}
 

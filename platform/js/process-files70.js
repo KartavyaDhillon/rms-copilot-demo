@@ -148,14 +148,17 @@
 
   function groupTile(g, job) {
     var running = job.running && job.group === g.key;
-    var cls = running ? 'running' : g.found >= g.total ? 'done' : g.found ? 'part' : 'none';
-    var st = running ? '<span class="f7-spin" style="width:10px;height:10px;margin-right:5px"></span>downloading' : g.found >= g.total ? '✓ complete' : g.found ? '◐ part missing' : '✗ not downloaded';
+    var ab = g.absent || 0;                                   // files the exchange did not give (optional): not a gap
+    var full = g.found + ab >= g.total;
+    var cls = running ? 'running' : full ? 'done' : g.found ? 'part' : 'none';
+    var st = running ? '<span class="f7-spin" style="width:10px;height:10px;margin-right:5px"></span>downloading' : full ? '✓ complete' : g.found ? '◐ part missing' : '✗ not downloaded';
     var miss = (g.files || []).filter(function (f) { return !f.present; }).map(function (f) { return f.name; });
     var open = !!S.open[g.key];
     var note = miss.length
       ? '<button class="f7-link" onclick="f7ToggleMiss(\'' + g.key + '\')">' + (open ? 'hide' : 'show') + ' missing files (' + miss.length + ')</button>'
+      : ab ? '<span style="font-family:var(--sans)" title="The exchange does not publish these every day - not a failure">' + ab + ' not given by exchange</span>'
       : '<span style="font-family:var(--sans)">' + esc(g.folder ? 'folder ' + g.folder : 'EPI.xlsx') + '</span>';
-    var btn = g.found >= g.total
+    var btn = full
       ? '<button class="f7-link" ' + (job.running ? 'disabled' : '') + ' onclick="f7Run([\'' + g.key + '\'])" title="Everything is there - nothing would be downloaded">✓ all there</button>'
       : '<button class="f7-btn" ' + (job.running ? 'disabled' : '') + ' onclick="f7Run([\'' + g.key + '\'])">⬇ Get missing (' + miss.length + ')</button>';
     return '<div class="f7-g ' + cls + '"><div class="f7-id">' + esc(g.label) + '</div><div class="f7-n">' + g.found + '<small> / ' + g.total + '</small></div>' +
