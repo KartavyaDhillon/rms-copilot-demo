@@ -1,0 +1,37 @@
+{
+  "emp_id": "M777",
+  "name": "T",
+  "where": "test",
+  "at": "2026-12-03 16:42:21",
+  "questions": [
+    {
+      "id": null,
+      "type": "system-attributes",
+      "label": "PAN",
+      "profile_field": "bank_pan_num",
+      "has_value": true
+    },
+    {
+      "id": null,
+      "type": "system-attributes",
+      "label": "Contact Number",
+      "profile_field": "personal_mobile_x",
+      "has_value": false
+    },
+    {
+      "id": null,
+      "type": "choices",
+      "label": "Removal of mobile number & email from Master Dealer",
+      "profile_field": null,
+      "has_value": null
+    }
+  ],
+  "profile_variables": {
+    "primary_mobile": false,
+    "firstname": true
+  },
+  "fields_returned": {
+    "bank_pan_num": true,
+    "personal_mobile_x": false
+  }
+}

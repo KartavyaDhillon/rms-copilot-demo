@@ -2704,7 +2704,23 @@ def run_once(dry_run: bool = False, fresh: bool = False, args: list | None = Non
         rc = run(Darwinbox(), dry_run=dry_run, fresh=fresh)
     finally:
         LOCK_FILE.unlink(missing_ok=True)
+    if not dry_run:
+        exit_contact_cleanup()
     return {"rc": rc, "stats": dict(STATS)}
+
+
+def exit_contact_cleanup() -> None:
+    """After every run: remove the e-mail / mobile of the employees who are leaving from the console and the master Excel
+    lists, and keep Exit_Contact_Cleanup.xlsx (core/scheduler/exit_cleanup.py). Never stops or fails the Darwinbox run."""
+    try:
+        from core.scheduler import exit_cleanup
+        state = load_state()
+        _extras, _by_emp, mobiles = reply_extras(state)
+        emps = exit_cleanup.employees_from_state(state, mobiles)
+        exit_cleanup.run(emps, OUT_DIR, STATE_DIR, log=info, warn=warn,
+                         protect_emails=[SMTP_USER, POP_USER, USERNAME, FROM_ADDR])
+    except Exception as exc:                                            # noqa: BLE001
+        warn(f"Exit contact clean-up skipped ({type(exc).__name__}: {exc}) - the Darwinbox run is not affected")
 
 
 def _cli_bootstrap() -> None:
