@@ -431,6 +431,13 @@ def update(group: str, values: dict, user: str, process: Optional[str] = None, l
     for k, v in (values or {}).items():
         if k not in secret:
             continue
+        if group == "mcx_eclear" and k in ("user_id", "password", "rsa_zip", "rsa_sdtid"):
+            try:                                            # follows the ID switch in the TCS BANCS popup (core/eclear_active.py)
+                from core import eclear_active as _ea
+                if _ea.managed():
+                    continue
+            except Exception:
+                pass
         v = "" if v is None else str(v).strip()
         if secret[k] and v == "":
             continue                                        # keep the existing secret

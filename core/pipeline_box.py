@@ -2092,8 +2092,14 @@ def pb_get_config(pipe):
                 _eff = _so.display_values(c["user_key"], c["pass_key"])
             except Exception:
                 pass
+            _lk = False
+            try:                                      # follows the MCX eclear ID switch (TCS BANCS popup)
+                from core import eclear_active as _ea
+                _lk = bool(_ea.managed() and (c["user_key"] in _ea.MANAGED_KEYS or c["pass_key"] in _ea.MANAGED_KEYS))
+            except Exception:
+                pass
             creds[lbl] = {"user": _eff[0] if _eff else g(c["user_key"], ""), "pass": _pb_mask(_eff[1] if _eff else g(c["pass_key"], "")),
-                          "user_key": c["user_key"], "pass_key": c["pass_key"], "note": c.get("note", "")}
+                          "user_key": c["user_key"], "pass_key": c["pass_key"], "note": c.get("note", ""), "locked": _lk}
     return {"emails": emails, "creds": creds}
 
 def _write_env(updates):
@@ -2122,6 +2128,13 @@ def pb_update(pipe, password, updates):
         else: allowed.add(c["user_key"]); allowed.add(c["pass_key"])
     for i in range(1, p.get("runs", 0) + 1): allowed.add(f"{pipe.upper()}_RUN{i}_WINDOW")
     upd = {k: v for k, v in (updates or {}).items() if k in allowed}
+    # The MCX eclear (TCS BANCS) user / password / RSA path follow the ID switch (core/eclear_active.py): not editable here.
+    _locked = []
+    try:
+        from core import eclear_active as _ea
+        upd, _locked = _ea.strip_managed(upd)
+    except Exception:
+        pass
     # Settings that belong to Scheduler > Connections (SCHED_<GROUP>_<FIELD>) are saved THROUGH the connections store, so the
     # secret ones go to .env.local like everywhere else and the two screens never disagree.
     _conn = {}
@@ -2154,7 +2167,7 @@ def pb_update(pipe, password, updates):
         linked = cred_links.on_saved({k: str(v) for k, v in upd.items()})
     except Exception as _e:
         print(f"[cred_links] skipped: {_e}", flush=True)
-    return {"ok": True, "saved": len(upd), "also_updated": linked}
+    return {"ok": True, "saved": len(upd), "also_updated": linked, "locked": _locked}
 
 
 # ── reusable upload (validated) + backup retrieval (per pipeline) ────────────

@@ -164,6 +164,114 @@
     } catch (e) { popup("MCX download method", "Could not reach the server: " + e.message, false); }
   });
 
+  /* ── eclear ID switch: which of TWO IDs every process uses for TCS BANCS (MCX eclear). Server side: /ops/eclear-id (core/eclear_active.py).
+        Popup 1 (this TCS BANCS window) only SHOWS the ID in use (locked). "Change ID..." opens popup 2 (both IDs, unlock code, switch, edit,
+        token paths), "Token paths..." opens popup 3 (credentials style: paths are never shown in full). It applies from the next login. ── */
+  let eclLast = null;
+  const eclBox = "border:1px solid rgba(128,128,128,.3);border-radius:10px;padding:10px 12px;margin-bottom:12px";
+  const eclInp = 'style="width:100%;padding:6px 8px;border-radius:8px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit"';
+  async function eclRefresh() {
+    try { eclLast = await (await fetch("/ops/eclear-id", { credentials: "same-origin" })).json(); } catch (e) { /* older server: row stays hidden */ }
+  }
+  async function eclPost(path, body) {
+    try {
+      return await (await fetch("/ops/eclear-id/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify(body) })).json();
+    } catch (e) { return { ok: false, error: "Could not reach the server: " + e.message }; }
+  }
+  const eclMsg = (t, ok) => { const m = document.getElementById("eclMsg"); if (m) { m.style.color = ok ? "#4ade80" : "#f87171"; m.textContent = t; } };
+  const eclRow = (a, b) => '<div style="display:flex;gap:8px;font-size:12px;padding:1px 0"><span style="min-width:78px;opacity:.65">' + a + "</span><span>" + b + "</span></div>";
+  function eclLastText(d) {
+    const l = d && d.last;
+    return l && l.at ? "Last switch: " + esc(String(l.at).replace("T", " ")) + (l.by ? " by " + esc(l.by) : "") + " (ID " + l.from + " to ID " + l.to + ")" : "";
+  }
+  function eclRowHtml(d) {
+    if (!d || !d.ok || !d.slots) return "";
+    const a = d.slots[String(d.active)];
+    return '<div id="eclRowBox" style="' + eclBox + '"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div>' +
+      '<div style="margin-bottom:4px"><b>eclear ID in use</b> <span style="font-size:11px;padding:1px 8px;border-radius:999px;border:1px solid #9ca3af;color:#9ca3af">locked</span></div>' +
+      '<div style="font-size:12px"><b>ID ' + a.slot + "</b>: " + esc(a.user || "not set") + "</div>" +
+      '<div style="font-size:12px;opacity:.75">All processes and the Scheduler use it. RSA token: ' + (a.token_found ? "found" : '<span style="color:#f87171">not found</span>') + "." +
+      (eclLastText(d) ? "<br>" + eclLastText(d) : "") + "</div></div>" +
+      '<button class="btn sm ghost" data-ecl="open" style="white-space:nowrap">Change ID...</button></div></div>';
+  }
+  function eclCardHtml(s, d) {
+    const act = s.active, used = act ? d.used_by.length + " processes + Scheduler" : "nobody";
+    return '<div style="flex:1;min-width:210px;border:' + (act ? "2px solid #60a5fa" : "1px solid rgba(128,128,128,.35)") + ';border-radius:10px;padding:10px 12px">' +
+      '<div style="margin-bottom:6px"><b>ID ' + s.slot + "</b>" + (act ? ' <span style="font-size:11px;padding:1px 8px;border-radius:999px;background:rgba(96,165,250,.2);color:#60a5fa">in use</span>' : "") + "</div>" +
+      eclRow("User ID", esc(s.user || "not set")) + eclRow("Password", s.password_set ? "set" : '<span style="color:#f87171">not set</span>') +
+      eclRow("RSA token", s.token_found ? '<span style="color:#4ade80">found</span>' : s.token_set ? '<span style="color:#f87171">file not found</span>' : '<span style="color:#f87171">not set</span>') +
+      eclRow("Used by", used) + (!act && !s.ready ? '<div style="font-size:12px;color:#fbbf24;margin-top:4px">' + esc(s.why_not) + "</div>" : "") + "</div>";
+  }
+  function eclOpenBack() { RMS.modal("TCS BANCS login (MCX eclear)", tcsDetailHtml(), { width: 520, icon: "plug" }); }
+  function eclOpenChange() {
+    const d = eclLast; if (!d || !d.ok) return;
+    const other = d.active === 1 ? 2 : 1, o = d.slots[String(other)];
+    const busy = d.tcs_state === "busy" || d.tcs_state === "clash";
+    let h = '<div style="font-size:13px;line-height:1.6"><div style="margin-bottom:10px"><button class="btn sm ghost" data-ecl="back">Back</button></div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">' + eclCardHtml(d.slots["1"], d) + eclCardHtml(d.slots["2"], d) + "</div>" +
+      '<div style="' + eclBox + ';background:rgba(251,191,36,.08);border-color:rgba(251,191,36,.4);font-size:12px">Switching changes the login of every process and the Scheduler from their next login. A run in progress keeps its ID. ' +
+      (busy ? '<b style="color:#f87171">A process is logged in to TCS BANCS right now, so switching is blocked until it is Free.</b>' : "") + "</div>";
+    if (!d.unlock_set) {
+      h += '<div style="' + eclBox + '"><div style="margin-bottom:6px"><b>Set an unlock code first</b></div><div style="font-size:12px;opacity:.75;margin-bottom:6px">Switching and editing the IDs asks for this code. Choose one and keep it safe.</div>' +
+        '<div style="display:flex;gap:8px"><input id="eclNewCode" type="password" autocomplete="new-password" placeholder="New unlock code" ' + eclInp + '><button class="btn sm primary" data-ecl="setcode">Set</button></div></div>';
+    } else {
+      h += '<div style="margin-bottom:6px"><b>Unlock code</b></div><div style="margin-bottom:10px"><input id="eclCode" type="password" autocomplete="off" placeholder="Unlock code" ' + eclInp + "></div>" +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
+        '<button class="btn sm primary" data-ecl="switch" data-slot="' + other + '">Switch to ID ' + other + "</button>" +
+        '<button class="btn sm ghost" data-ecl="edit">Edit ID details</button><button class="btn sm ghost" data-ecl="tokens">Token paths...</button></div>' +
+        '<div id="eclEdit" style="display:none;' + eclBox + '"><div style="margin-bottom:6px"><b>Edit ID details</b> <span style="font-size:12px;opacity:.7">(blank = keep)</span></div>' +
+        '<div style="display:flex;gap:8px;margin-bottom:6px"><select id="eclEditSlot" ' + eclInp.replace("width:100%", "width:90px") + '><option value="1">ID 1</option><option value="2">ID 2</option></select><input id="eclEditUser" placeholder="User ID" ' + eclInp + "></div>" +
+        '<div style="display:flex;gap:8px"><input id="eclEditPass" type="password" autocomplete="new-password" placeholder="New password" ' + eclInp + '><button class="btn sm primary" data-ecl="saveslot">Save</button></div></div>';
+    }
+    h += '<div id="eclMsg" style="font-size:12px;min-height:16px"></div></div>';
+    RMS.modal("Change eclear ID", h, { width: 560, icon: "plug" });
+  }
+  function eclOpenTokens() {
+    const d = eclLast; if (!d || !d.ok) return;
+    const f = (n, key, label) => {
+      const s = d.slots[String(n)], hint = s[key + "_hint"];
+      return '<div style="margin-bottom:8px"><div style="font-size:12px;opacity:.75;margin-bottom:3px">ID ' + n + ": " + label + (hint ? " (now " + esc(hint) + ")" : " (not set)") + "</div>" +
+        '<input data-ecltok="' + n + "|" + key + '" autocomplete="off" placeholder="leave blank to keep current" ' + eclInp + "></div>";
+    };
+    RMS.modal("Token paths", '<div style="font-size:13px;line-height:1.6"><div style="margin-bottom:10px"><button class="btn sm ghost" data-ecl="change">Back</button></div>' +
+      '<div style="font-size:12px;opacity:.75;margin-bottom:10px">Full path of the RSA token file on THIS PC (the server). The .sdtid file is used first; the zip only if there is no .sdtid. The paths are not shown in full once saved.</div>' +
+      '<div style="' + eclBox + '">' + f(1, "sdtid", ".sdtid file") + f(1, "zip", "token zip") + "</div>" +
+      '<div style="' + eclBox + '">' + f(2, "sdtid", ".sdtid file") + f(2, "zip", "token zip") + "</div>" +
+      '<div style="margin-bottom:6px"><b>Unlock code</b></div><div style="display:flex;gap:8px;margin-bottom:8px"><input id="eclTokCode" type="password" autocomplete="off" placeholder="Unlock code" ' + eclInp + '><button class="btn sm primary" data-ecl="savetokens">Save</button></div>' +
+      '<div id="eclMsg" style="font-size:12px;min-height:16px"></div></div>', { width: 520, icon: "plug" });
+  }
+  document.addEventListener("click", async (ev) => {
+    const b = ev.target && ev.target.closest ? ev.target.closest("[data-ecl]") : null;
+    if (!b) return;
+    const act = b.dataset.ecl, val = (id) => { const e = document.getElementById(id); return e ? e.value : ""; };
+    if (act === "open" || act === "change") { await eclRefresh(); eclOpenChange(); return; }
+    if (act === "back") { await tcsRefresh(); await eclRefresh(); eclOpenBack(); return; }
+    if (act === "tokens") { eclOpenTokens(); return; }
+    if (act === "edit") { const e = document.getElementById("eclEdit"); if (e) e.style.display = e.style.display === "none" ? "block" : "none"; return; }
+    if (act === "setcode") {
+      const r = await eclPost("unlock-code", { new_code: val("eclNewCode") });
+      if (r && r.ok) { eclLast = r; eclOpenChange(); eclMsg("Unlock code set.", true); } else eclMsg((r && r.error) || "Could not set it", false);
+      return;
+    }
+    if (act === "switch") {
+      eclMsg("Switching...", true);
+      const r = await eclPost("switch", { slot: Number(b.dataset.slot), code: val("eclCode") });
+      if (r && r.ok) { eclLast = r; eclOpenChange(); eclMsg("Done. Every process uses ID " + r.active + " from its next login.", true); } else eclMsg((r && r.error) || "Could not switch", false);
+      return;
+    }
+    if (act === "saveslot") {
+      const r = await eclPost("slot", { slot: Number(val("eclEditSlot")), code: val("eclCode"), user: val("eclEditUser"), password: val("eclEditPass") });
+      if (r && r.ok) { eclLast = r; eclOpenChange(); eclMsg("Saved.", true); } else eclMsg((r && r.error) || "Could not save", false);
+      return;
+    }
+    if (act === "savetokens") {
+      const paths = { "1": {}, "2": {} };
+      document.querySelectorAll("[data-ecltok]").forEach((i) => { const p = i.dataset.ecltok.split("|"); if (i.value.trim() !== "") paths[p[0]][p[1]] = i.value.trim(); });
+      const r = await eclPost("tokens", { code: val("eclTokCode"), paths });
+      if (r && r.ok) { eclLast = r; eclOpenTokens(); eclMsg("Saved.", true); } else eclMsg((r && r.error) || "Could not save", false);
+    }
+  });
+
   /* ── MAIL SENDER switch: who every console e-mail (sent as Kartavya) comes from. Server side: /ops/mail-identity (core/mail_identity.py).
         auto = Kartavya + a note until 1 Dec 2026, then noreply | kartavya = always Kartavya + note | noreply = always noreply.
         Takes effect on the next mail. ── */
@@ -241,6 +349,7 @@
     const d = tcsLast || { state: "unknown", holders: [], upcoming: [] };
     const badge = d.state === "free" ? ["#4ade80", "Free"] : d.state === "busy" ? ["#fbbf24", "In use"] : d.state === "clash" ? ["#f87171", "Clash"] : ["#9ca3af", "Unknown"];
     let h = '<div style="font-size:13px;line-height:1.6"><div style="margin-bottom:10px">Status: <b style="color:' + badge[0] + '">' + badge[1] + "</b></div>";
+    h += eclRowHtml(eclLast);
     h += mcxModeHtml(d.download_mode);
     if (d.holders && d.holders.length) {
       h += '<div style="margin-bottom:6px;opacity:.7">Using the login now</div>';
@@ -263,7 +372,7 @@
   }
   function tcsInit() {
     const b = $("#pcTcs"); if (!b) return;
-    b.onclick = async () => { await tcsRefresh(); RMS.modal("TCS BANCS login (MCX eclear)", tcsDetailHtml(), { width: 520, icon: "plug" }); };
+    b.onclick = async () => { await Promise.all([tcsRefresh(), eclRefresh()]); RMS.modal("TCS BANCS login (MCX eclear)", tcsDetailHtml(), { width: 520, icon: "plug" }); };
     tcsRefresh();
     if (!tcsTimer) tcsTimer = setInterval(tcsRefresh, 5000);
     if (!tcsTick) tcsTick = setInterval(() => { if (!document.hidden && tcsLast && tcsLast.state === "busy") tcsPaint(); }, 1000);   // stopwatch: +1 s every second

@@ -1110,6 +1110,15 @@ def get_config():
     }
 
 
+def _eclear_locked(key: str) -> bool:
+    """True when this setting follows the MCX eclear ID switch (TCS BANCS popup, core/eclear_active.py)."""
+    try:
+        from core import eclear_active as _ea
+        return bool(_ea.managed() and key in _ea.MANAGED_KEYS)
+    except Exception:
+        return False
+
+
 def get_credentials():
     _load(); g = os.getenv
     _nse_enc = g("SA_NSE_PASSWORD", "")
@@ -1130,6 +1139,7 @@ def get_credentials():
                   "note": "member code is fixed — single password"},
         "MCX Deposit": {"user": g("SA_MCX_DEPOSIT_USER", "56720CMMKR014139"), "pass": mask_number(g("SA_MCX_DEPOSIT_PASSWORD", "")),
                   "user_key": "SA_MCX_DEPOSIT_USER", "pass_key": "SA_MCX_DEPOSIT_PASSWORD", "user_editable": False,
+                  "locked": _eclear_locked("SA_MCX_DEPOSIT_PASSWORD"),
                   "note": "eclear.mcxccl.com — RSK383 Cash Collateral Deposit Limit. Update password here if portal login changes."},
         "Email sender — LAS Funding": {"user": g("SA_SMTP_EMAIL", ""), "pass": mask_number(g("SA_SMTP_PASSWORD", "")),
                   "user_key": "SA_SMTP_EMAIL", "pass_key": "SA_SMTP_PASSWORD", "user_editable": True,
@@ -1195,6 +1205,11 @@ def update_env(updates: dict):
         except Exception as e:
             raise ValueError(f"Could not encrypt NSE password: {e}")
     allowed = set(SA_KEYS_WA) | set(SA_KEYS_MAIL) | set(SA_KEYS_WIN) | set(SA_KEYS_CRED)
+    try:                                                    # the MCX eclear login follows the ID switch (core/eclear_active.py)
+        from core import eclear_active as _ea
+        updates, _ = _ea.strip_managed(updates)
+    except Exception:
+        pass
     if "SA_WA_FAILURE_ALERT" in updates:
         # 10-digit numbers are fine (+91 is added automatically), "#Name" is optional; anything else is refused with a plain message
         from core.scheduler import helpers as _H

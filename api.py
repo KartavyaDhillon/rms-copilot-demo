@@ -2455,6 +2455,76 @@ def ops_mcx_download_mode_set(body: _McxDownloadModeBody, request: Request):
     return {"ok": True, **_mg.describe()}
 
 
+# ── MCX eclear (TCS BANCS) ID switch: which of two IDs every process uses (core/eclear_active.py) ───────────────────
+#   Locked: changing needs the unlock code. Never switches while a process is logged in. Takes effect from the next login.
+@app.get("/ops/eclear-id")
+def ops_eclear_id_get():
+    from core import eclear_active as _ea
+    try:
+        return {"ok": True, **_ea.describe()}
+    except Exception as _e:
+        return {"ok": False, "error": str(_e)}
+
+
+class _EclearSwitchBody(_OpsBaseModel):
+    slot: int
+    code: str = ""
+
+
+class _EclearSlotBody(_OpsBaseModel):
+    slot: int
+    code: str = ""
+    user: str = ""
+    password: str = ""
+
+
+class _EclearTokensBody(_OpsBaseModel):
+    code: str = ""
+    paths: dict = {}
+
+
+class _EclearCodeBody(_OpsBaseModel):
+    new_code: str
+    current_code: str = ""
+
+
+def _eclear_call(fn, *a, **kw):
+    try:
+        return {"ok": True, **fn(*a, **kw)}
+    except ValueError as _e:
+        return {"ok": False, "error": str(_e)}
+    except OSError as _e:
+        return {"ok": False, "error": f"Could not save the change: {_e}"}
+
+
+@app.post("/ops/eclear-id/switch")
+def ops_eclear_id_switch(body: _EclearSwitchBody, request: Request):
+    from core import eclear_active as _ea
+    _who, _adm = _actor(request)
+    return _eclear_call(_ea.switch, body.slot, body.code, _who or "")
+
+
+@app.post("/ops/eclear-id/slot")
+def ops_eclear_id_slot(body: _EclearSlotBody, request: Request):
+    from core import eclear_active as _ea
+    _who, _adm = _actor(request)
+    return _eclear_call(_ea.save_slot, body.slot, body.code, body.user, body.password, _who or "")
+
+
+@app.post("/ops/eclear-id/tokens")
+def ops_eclear_id_tokens(body: _EclearTokensBody, request: Request):
+    from core import eclear_active as _ea
+    _who, _adm = _actor(request)
+    return _eclear_call(_ea.save_tokens, body.code, body.paths, _who or "")
+
+
+@app.post("/ops/eclear-id/unlock-code")
+def ops_eclear_id_unlock_code(body: _EclearCodeBody, request: Request):
+    from core import eclear_active as _ea
+    _who, _adm = _actor(request)
+    return _eclear_call(_ea.set_unlock_code, body.new_code, body.current_code, _who or "")
+
+
 # ── MAIL SENDER: who the console's mails come from (core/mail_identity.py) ──────────────────────────────────────────
 #   auto = Kartavya + note until the switch date, then noreply | kartavya = always Kartavya + note | noreply = always noreply
 @app.get("/ops/mail-identity")
