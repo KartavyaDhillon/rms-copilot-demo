@@ -2456,7 +2456,7 @@ def ops_mcx_download_mode_set(body: _McxDownloadModeBody, request: Request):
 
 
 # ── MCX eclear (TCS BANCS) ID switch: which of two IDs every process uses (core/eclear_active.py) ───────────────────
-#   Locked: changing needs the unlock code. Never switches while a process is logged in. Takes effect from the next login.
+#   Locked: changing needs the console authorisation password (same as the Credentials buttons). Never switches while a process is logged in. Takes effect from the next login.
 @app.get("/ops/eclear-id")
 def ops_eclear_id_get():
     from core import eclear_active as _ea
@@ -2481,11 +2481,6 @@ class _EclearSlotBody(_OpsBaseModel):
 class _EclearTokensBody(_OpsBaseModel):
     code: str = ""
     paths: dict = {}
-
-
-class _EclearCodeBody(_OpsBaseModel):
-    new_code: str
-    current_code: str = ""
 
 
 def _eclear_call(fn, *a, **kw):
@@ -2516,13 +2511,6 @@ def ops_eclear_id_tokens(body: _EclearTokensBody, request: Request):
     from core import eclear_active as _ea
     _who, _adm = _actor(request)
     return _eclear_call(_ea.save_tokens, body.code, body.paths, _who or "")
-
-
-@app.post("/ops/eclear-id/unlock-code")
-def ops_eclear_id_unlock_code(body: _EclearCodeBody, request: Request):
-    from core import eclear_active as _ea
-    _who, _adm = _actor(request)
-    return _eclear_call(_ea.set_unlock_code, body.new_code, body.current_code, _who or "")
 
 
 # ── MAIL SENDER: who the console's mails come from (core/mail_identity.py) ──────────────────────────────────────────
