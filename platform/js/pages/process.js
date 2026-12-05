@@ -172,7 +172,7 @@
   let eclLast = null, eclPw = "", eclPwAt = 0;
   const ECL_PW_MS = 10 * 60 * 1000;
   const eclBox = "border:1px solid rgba(128,128,128,.3);border-radius:10px;padding:10px 12px;margin-bottom:12px";
-  const eclInp = 'style="width:100%;padding:7px 9px;border-radius:8px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit"';
+  const eclInp = (mb) => 'style="display:block;box-sizing:border-box;width:100%;padding:8px 10px;border-radius:8px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;margin:0 0 ' + (mb == null ? 0 : mb) + 'px"';
   const eclPwOk = () => !!eclPw && Date.now() - eclPwAt < ECL_PW_MS;
   async function eclRefresh() {
     try { eclLast = await (await fetch("/ops/eclear-id", { credentials: "same-origin" })).json(); } catch (e) { /* older server: row stays hidden */ }
@@ -201,7 +201,7 @@
   /* popup: the password (same idea as the Credentials buttons) */
   function eclAsk() {
     RMS.modal("Authorise", '<div style="font-size:13px;line-height:1.6;margin-bottom:12px">Changing the <b>eclear ID</b> is protected.<br>Enter your authorisation password to continue.</div>' +
-      '<div style="margin-bottom:6px;font-size:12px;opacity:.75">Password</div><input id="eclAskPw" type="password" autocomplete="off" placeholder="enter password" ' + eclInp + ' style="margin-bottom:10px">' +
+      '<div style="margin-bottom:6px;font-size:12px;opacity:.75">Password</div><input id="eclAskPw" type="password" autocomplete="off" placeholder="enter password" ' + eclInp(12) + '>' +
       '<button class="btn sm primary" data-ecl="verify" style="width:100%;justify-content:center">Verify &amp; continue</button><div id="eclMsg" style="font-size:12px;min-height:16px;margin-top:8px"></div>', { width: 420, icon: "plug" });
     setTimeout(() => { const i = document.getElementById("eclAskPw"); if (i) i.focus(); }, 60);
   }
@@ -236,9 +236,9 @@
     const s = eclLast && eclLast.slots ? eclLast.slots[String(n)] : null; if (!s) return;
     RMS.modal("ID " + n + ": user and password",
       '<div style="font-size:13px;line-height:1.6"><div style="margin-bottom:10px"><button class="btn sm ghost" data-ecl="change">Back</button></div>' +
-      '<div style="margin-bottom:4px;font-size:12px;opacity:.75">User ID</div><input id="eclEditUser" value="' + esc(s.user || "") + '" autocomplete="off" ' + eclInp + ' style="margin-bottom:10px">' +
+      '<div style="margin-bottom:4px;font-size:12px;opacity:.75">User ID</div><input id="eclEditUser" value="' + esc(s.user || "") + '" autocomplete="off" ' + eclInp(12) + '>' +
       '<div style="margin-bottom:4px;font-size:12px;opacity:.75">New password <span>(' + (s.password_set ? "one is set now" : "none set") + ')</span></div>' +
-      '<input id="eclEditPass" type="password" autocomplete="new-password" placeholder="leave blank to keep current" ' + eclInp + ' style="margin-bottom:12px">' +
+      '<input id="eclEditPass" type="password" autocomplete="new-password" placeholder="leave blank to keep current" ' + eclInp(16) + '>' +
       '<div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn sm primary" data-ecl="saveslot" data-slot="' + n + '">Save</button></div>' +
       '<div id="eclMsg" style="font-size:12px;min-height:16px;margin-top:8px"></div></div>', { width: 440, icon: "plug" });
   }
@@ -246,7 +246,7 @@
   function eclOpenTok(n) {
     const s = eclLast && eclLast.slots ? eclLast.slots[String(n)] : null; if (!s) return;
     const f = (key, label, hint) => '<div style="margin-bottom:4px;font-size:12px;opacity:.75">' + label + (hint ? " (now " + esc(hint) + ")" : " (not set)") + "</div>" +
-      '<input data-ecltok="' + key + '" autocomplete="off" placeholder="full path on this PC, blank keeps current" ' + eclInp + ' style="margin-bottom:10px">';
+      '<input data-ecltok="' + key + '" autocomplete="off" placeholder="full path on this PC, blank keeps current" ' + eclInp(12) + '>';
     RMS.modal("ID " + n + ": RSA token path",
       '<div style="font-size:13px;line-height:1.6"><div style="margin-bottom:10px"><button class="btn sm ghost" data-ecl="change">Back</button></div>' +
       '<div style="font-size:12px;opacity:.75;margin-bottom:10px">Path of the token file on the PC that runs the console. The .sdtid file is used first, the zip only if there is no .sdtid.</div>' +
