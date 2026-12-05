@@ -315,26 +315,64 @@ def _num(v):
         return None
 
 
-def scrape_symbol(session, symbol: str, sleep=time.sleep, log=print, check=lambda: None) -> dict:
-    """One company's ratios from screener.in (the newer any_screener.py logic: consolidated first, quick-ratio API, fallbacks)."""
+def _find_company(session, term: str, check=lambda: None) -> str:
+    """screener.in's own search box ('/api/company/search/'): '/company/540718/' for a company name or a symbol that has no page
+    under that exact name (SME / BSE-only companies), else ''. The first hit is taken - the Company Name column shows who it was."""
+    from urllib.parse import quote
+    check()
+    r = session.get("https://www.screener.in/api/company/search/?q=" + quote(term, safe="") + "&v=3&fts=1",
+                    headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.screener.in/", "X-Requested-With": "XMLHttpRequest"}, timeout=40)
+    if getattr(r, "status_code", 200) != 200:
+        return ""
+    try:
+        items = r.json()
+    except Exception:                                           # noqa: BLE001
+        return ""
+    for it in items if isinstance(items, list) else []:
+        u = str((it or {}).get("url") or "")
+        if u.startswith("/company/"):
+            u = u.split("consolidated")[0]
+            return u if u.endswith("/") else u + "/"
+    return ""
+
+
+def scrape_symbol(session, symbol: str, sleep=time.sleep, log=print, check=lambda: None, resolve=False) -> dict:
+    """One company's ratios from screener.in (the newer any_screener.py logic: consolidated first, quick-ratio API, fallbacks).
+    resolve=True (the on-demand screener only): a company NAME, or a symbol screener.in has no page for, is looked up with the site's
+    search. The daily reports never do that - a wrong match there would put another company's numbers into the report."""
     from urllib.parse import quote
     from bs4 import BeautifulSoup
     hdr = {"User-Agent": UA, "Referer": "https://www.screener.in/login/"}
-    q = quote(symbol, safe="")
 
     def soup_of(url):
         check()
         return BeautifulSoup(session.get(url, headers=hdr, timeout=60).text, "html.parser")
+
+    def load(base_url):
+        sp = soup_of(base_url + "consolidated/")
+        use_cons = False
+        cd = sp.find("div", id="company-info")
+        if cd and cd.get("data-warehouse-id"):
+            rt = sp.find("ul", id="top-ratios")
+            if rt and "₹ Cr." not in rt.text:
+                use_cons = True
+        return sp if use_cons else soup_of(base_url)
+
+    def known(sp):
+        return sp.find("div", id="company-info") is not None or sp.find("ul", id="top-ratios") is not None
     data = {"SYMBOL": symbol}
-    soup = soup_of(f"https://www.screener.in/company/{q}/consolidated/")
-    use_cons = False
-    cdiv = soup.find("div", id="company-info")
-    if cdiv and cdiv.get("data-warehouse-id"):
-        rt = soup.find("ul", id="top-ratios")
-        if rt and "₹ Cr." not in rt.text:
-            use_cons = True
-    if not use_cons:
-        soup = soup_of(f"https://www.screener.in/company/{q}/")
+    base = f"https://www.screener.in/company/{quote(symbol, safe='')}/"
+    soup = load(base) if re.fullmatch(r"[A-Z0-9&\-_]+", symbol) else BeautifulSoup("", "html.parser")
+    if resolve and not known(soup):
+        found = _find_company(session, symbol, check=check)
+        if found:
+            log(f"screener: {symbol} -> {found}")
+            base = "https://www.screener.in" + found
+            soup = load(base)
+    if resolve and known(soup):
+        data["Screener URL"] = base
+    h1 = soup.find("h1")
+    data["Company Name"] = " ".join(h1.text.split()) if h1 else ("" if known(soup) else "NOT FOUND on screener.in")
     cdiv = soup.find("div", id="company-info")
     company_id = cdiv.get("data-warehouse-id") if cdiv else None
     _pairs(soup.find("ul", id="top-ratios"), data)
@@ -520,39 +558,72 @@ def add_screener(folder, var: str, files: dict, session, sleep=time.sleep, log=p
     return {"master": path, "symbols": len(cache)}
 
 
-def one_symbol_file(path, symbol: str, session, sleep=time.sleep, log=print, check=lambda: None) -> Path:
-    """The on-demand screener: one company -> <SYMBOL>_SCREENER.xlsx (sheet SCREENER)."""
+def screener_file(path, terms, session, sleep=time.sleep, log=print, check=lambda: None) -> dict:
+    """The on-demand screener: ONE workbook (sheet SCREENER), one row per company. Each term may be a symbol or a company name.
+    A company that cannot be read still gets its row (named NOT FOUND / NOT READ) so nothing is silently missing.
+    Returns {"file": Path, "failed": [(term, why)], "names": [...]}."""
     from openpyxl import load_workbook
-    row = scrape_symbol(session, symbol, sleep=sleep, log=log, check=check)
-    ordered = {c: row.get(c, "") for c in SCREENER_COLUMNS}
-    ordered.update({k: v for k, v in row.items() if k not in ordered})
+    rows, failed = [], []
+    for i, term in enumerate(terms):
+        check()
+        try:
+            row = scrape_symbol(session, term, sleep=sleep, log=log, check=check, resolve=True)
+            if str(row.get("Company Name", "")).startswith("NOT FOUND"):
+                failed.append((term, "not found on screener.in"))
+        except Exception as e:                                   # noqa: BLE001
+            if isinstance(e, Cancelled) or getattr(e, "is_cancel", False):
+                raise
+            why = str(e) if isinstance(e, CalcError) else f"{type(e).__name__}: {e}"
+            failed.append((term, why))
+            log(f"screener {term} FAILED: {why}")
+            row = {"SYMBOL": term, "Company Name": "NOT READ: " + why[:80]}
+        rows.append(row)
+        if i < len(terms) - 1:
+            sleep(2.0)
+    if len(failed) == len(terms):
+        raise CalcError("; ".join(f"{t}: {w}" for t, w in failed)[:280])
+    cols = ["SYMBOL", "Company Name"] + [c for c in SCREENER_COLUMNS if c != "SYMBOL"]
+    for r in rows:
+        for k in r:
+            if k not in cols:
+                cols.append(k)
+    df = pd.DataFrame([{c: r.get(c, "") for c in cols} for r in rows], columns=cols)
     path = Path(path)
-    pd.DataFrame([ordered]).to_excel(path, sheet_name="SCREENER", index=False)
+    df.to_excel(path, sheet_name="SCREENER", index=False)
     wb = load_workbook(path)
     ws = wb["SCREENER"]
     ws.freeze_panes = "A2"
     _autofit(ws)
     wb.save(path)
-    return path
+    return {"file": path, "failed": failed, "names": [str(r.get("Company Name") or r.get("SYMBOL")) for r in rows]}
+
+
+def screener_filename(terms) -> str:
+    """<A>_<B>_SCREENER.xlsx for a few companies; SCREENER_<n>_COMPANIES_<date time>.xlsx when the name would get too long."""
+    import datetime as _dt
+    stem = "_".join(re.sub(r"[^A-Z0-9&\-]+", "_", t.upper()).strip("_") for t in terms)
+    if len(stem) > 70 or not stem:
+        return f"SCREENER_{len(terms)}_COMPANIES_{_dt.datetime.now():%d%m%Y_%H%M%S}.xlsx"
+    return f"{stem}_SCREENER.xlsx"
 
 
 MAX_SCREENER_SYMBOLS = 100
 
 
 def valid_symbols(text: str) -> list:
-    """'tcs, m&m;BAJAJ-AUTO' -> ['TCS', 'M&M', 'BAJAJ-AUTO'] : separated by commas (or ; or new lines), upper-cased, each checked,
-    a symbol typed twice is made once.  Raises CalcError naming the first bad entry."""
+    """'tcs, m&m;Bajaj Auto' -> ['TCS', 'M&M', 'BAJAJ AUTO'] : separated by commas (or ; or new lines), upper-cased, each checked.
+    A term is a symbol OR a company name (screener.in's search finds it); one typed twice is made once.
+    Raises CalcError naming the first bad entry."""
     parts = [p.strip() for p in re.split(r"[,;\n\r]+", text or "") if p.strip()]
     if not parts:
-        raise CalcError("enter a company symbol like TCS, M&M or BAJAJ-AUTO (several: separate them with commas)")
+        raise CalcError("enter a company symbol or name like TCS, M&M or Aayush Art (several: separate them with commas)")
     out = []
     for p in parts:
-        try:
-            s = valid_symbol(p)
-        except CalcError:
-            raise CalcError(f"'{p[:30]}' is not a valid symbol - use letters / digits / & - _ only, one company per comma")
-        if s not in out:
-            out.append(s)
+        t = re.sub(r"\s+", " ", p).upper()
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9&\-_. ()]{0,59}", t):
+            raise CalcError(f"'{p[:30]}' is not a valid symbol or company name - use letters / digits / & - _ . ( ) and spaces only, one company per comma")
+        if t not in out:
+            out.append(t)
     if len(out) > MAX_SCREENER_SYMBOLS:
         raise CalcError(f"too many symbols ({len(out)}) - up to {MAX_SCREENER_SYMBOLS} at a time")
     return out

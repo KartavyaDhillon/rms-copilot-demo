@@ -356,9 +356,9 @@
   };
   window.entScreener = function () {
     modal('🔍 ' + TITLE + ' - screener',
-      '<div style="font-size:12.5px;color:var(--muted);line-height:1.6;margin-bottom:12px">Type the symbol of any company (e.g. <b>TCS</b>, <b>M&amp;M</b>, <b>BAJAJ-AUTO</b>). Its screener.in data is made as <b>&lt;SYMBOL&gt;_SCREENER.xlsx</b> and e-mailed to the Screener address (Email To / CC, <b>rms_del@mastertrust.co.in</b> by default). It runs only when you press the button.<br>' +
-      '<b>More than one company:</b> separate the symbols with a comma, e.g. <b>TCS, INFY, M&amp;M</b>. One file is made for each, and all of them come in the same e-mail.</div>' +
-      '<div style="display:flex;gap:10px;margin-bottom:12px"><input type="text" id="entSym" class="ent-in" style="flex:1;text-transform:uppercase" maxlength="1500" placeholder="Company symbol(s), separated by commas" onkeydown="if(event.key===\'Enter\')entScrGo()">' +
+      '<div style="font-size:12.5px;color:var(--muted);line-height:1.6;margin-bottom:12px">Type the symbol <b>or the name</b> of any company (e.g. <b>TCS</b>, <b>M&amp;M</b>, <b>BAJAJ-AUTO</b>, <b>Aayush Art</b>). Its screener.in data is made as <b>&lt;SYMBOL&gt;_SCREENER.xlsx</b> and e-mailed to the Screener address (Email To / CC, <b>rms_del@mastertrust.co.in</b> by default). It runs only when you press the button.<br>' +
+      '<b>More than one company:</b> separate them with a comma, e.g. <b>TCS, INFY, Aayush Art</b>. ONE file is made with a row for each company (and a Company Name column), sent in one e-mail.</div>' +
+      '<div style="display:flex;gap:10px;margin-bottom:12px"><input type="text" id="entSym" class="ent-in" style="flex:1;text-transform:uppercase" maxlength="1500" placeholder="Company symbol(s) or name(s), separated by commas" onkeydown="if(event.key===\'Enter\')entScrGo()">' +
       '<button class="sa-save" id="entScrBtn" data-no-busy="1" style="min-width:170px" onclick="entScrGo()">Make &amp; e-mail</button></div><div id="entScrRes"></div>');
     var el = $('entSym'); if (el) el.focus();
   };

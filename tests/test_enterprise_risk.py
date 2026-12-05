@@ -229,25 +229,60 @@ class Screener(Env):
         from core import enterprise_risk_calc as calc
         m = self.m
         self.assertEqual(calc.valid_symbols(" tcs, INFY;m&m\n tcs "), ["TCS", "INFY", "M&M"])      # upper-case, deduplicated
-        for bad in ("", " , ", "TCS, A B", "TCS,../x"):
+        self.assertEqual(calc.valid_symbols("tcs, Aayush  Art and Bullion"), ["TCS", "AAYUSH ART AND BULLION"])   # names are fine too
+        for bad in ("", " , ", "TCS,../x", "TCS, <b>"):
             with self.assertRaises(calc.CalcError):
                 calc.valid_symbols(bad)
         FakeSmtp.sent = []
         m.new_session = lambda: FakeSession(fail=("/BADCO/",))
         r = m.screener_once("TCS, badco, INFY", "tester", sleep=lambda s: None, smtp_factory=FakeSmtp)
         self.assertTrue(r["ok"], r)
-        self.assertEqual([Path(f).name for f in r["files"]], ["TCS_SCREENER.xlsx", "INFY_SCREENER.xlsx"])
+        self.assertEqual([Path(f).name for f in r["files"]], ["TCS_BADCO_INFY_SCREENER.xlsx"])      # ONE file for all of them
+        df = pd.read_excel(r["file"], sheet_name="SCREENER")
+        self.assertEqual(list(df["SYMBOL"]), ["TCS", "BADCO", "INFY"])
+        self.assertTrue(str(df.loc[1, "Company Name"]).startswith("NOT READ"))                     # the failed one keeps its row
+        self.assertEqual(df.loc[0, "Market Cap"], "₹ 100 Cr.")
         self.assertEqual(r["failed"][0][0], "BADCO")
-        self.assertEqual(len(FakeSmtp.sent), 1)                                                    # ONE mail
-        self.assertEqual(FakeSmtp.sent[0][1], ["TCS_SCREENER.xlsx", "INFY_SCREENER.xlsx"])
+        self.assertEqual(len(FakeSmtp.sent), 1)                                                    # ONE mail, ONE attachment
+        self.assertEqual(FakeSmtp.sent[0][1], ["TCS_BADCO_INFY_SCREENER.xlsx"])
         st = m.status()["screener"]
         self.assertEqual(st["status"], "done")
         self.assertIn("BADCO", st["msg"])
 
+    def test_company_without_a_symbol_page_is_found_by_name_search(self):
+        """AAYUSHBULL has no /company/AAYUSHBULL/ page on screener.in (it is /company/540718/): the site's search finds it."""
+        from core import enterprise_risk_calc as calc
+
+        class Sme(FakeSession):
+            def get(self, url, headers=None, timeout=0):
+                self.calls.append(url)
+                if "/company/AAYUSHBULL" in url:
+                    return FakeResp("<html>not found</html>", status=404)
+                if "/api/company/search/" in url:
+                    r = FakeResp("")
+                    r.json = lambda: [{"id": 1, "name": "Aayush Art and Bullion Ltd", "url": "/company/540718/"}]
+                    return r
+                if "/company/540718/consolidated/" in url:
+                    return FakeResp("<html></html>")
+                if "/company/540718/" in url:
+                    r = super().get(url, headers, timeout)
+                    return FakeResp(r.text.replace('<div id="company-info"', '<h1><span>Aayush Art and Bullion Ltd</span></h1><div id="company-info"'))
+                return super().get(url, headers, timeout)
+        s = Sme()
+        row = calc.scrape_symbol(s, "AAYUSHBULL", sleep=lambda x: None, log=lambda *_: None, resolve=True)
+        self.assertEqual(row["Company Name"], "Aayush Art and Bullion Ltd")
+        self.assertEqual(row["Market Cap"], "₹ 100 Cr.")
+        self.assertTrue(row["Screener URL"].endswith("/company/540718/"))
+        row = calc.scrape_symbol(Sme(), "Aayush Art and Bullion", sleep=lambda x: None, log=lambda *_: None, resolve=True)   # a NAME works too
+        self.assertEqual(row["Company Name"], "Aayush Art and Bullion Ltd")
+        blank = calc.scrape_symbol(Sme(), "AAYUSHBULL", sleep=lambda x: None, log=lambda *_: None)     # the daily reports never guess
+        self.assertEqual(blank["Market Cap"], "")
+        self.assertTrue(blank["Company Name"].startswith("NOT FOUND"))
+
     def test_request_screener_validates_and_refuses_a_second_at_once(self):
         m = self.m
         with self.assertRaises(ValueError):
-            m.request_screener("a b")
+            m.request_screener("../x")
         self.assertTrue(m._SCR_LOCK.acquire(blocking=False))
         try:
             with self.assertRaises(m.Busy):
