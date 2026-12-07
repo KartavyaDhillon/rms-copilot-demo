@@ -8,13 +8,14 @@ WHY
 
 SLOTS  (settings, written through core.scheduler.envstore, live - no restart)
     .env        ECLEAR_ACTIVE=1|2          ECLEAR_IDn_USER     ECLEAR_IDn_RSA_SDTID     ECLEAR_IDn_RSA_ZIP
-    .env.local  ECLEAR_IDn_PASSWORD
+    .env.local  ECLEAR_IDn_PASSWORD        ECLEAR_UNLOCK_HASH
 
 LOCK
     Slot 1 is seeded from the values that work today (first time the popup is opened). From then on the four groups are
     MANAGED: edits to those keys from the process Credentials windows / Scheduler Connections are ignored (strip_managed) -
-    change them only here. Opening Change ID, switching and editing ask for the console's authorisation password (the same
-    SA_CONFIG_PASSWORD the Credentials buttons ask for; the popup sends it with each action and the server checks it each time).
+    change them only here. Opening Change ID, switching and editing ask for the Change-ID password (its own password, set in the
+    popup, stored only as a salted hash in .env.local as ECLEAR_UNLOCK_HASH - NOT the Credentials password). The popup sends it with
+    each action and the server checks it each time.
 
 RULES
     * Never switches while a process is logged in to TCS BANCS (state busy / clash) - a run keeps the ID it logged in with.
@@ -24,8 +25,11 @@ RULES
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import threading
 import time
 from datetime import datetime
@@ -184,26 +188,54 @@ def describe() -> dict:
                          "token_found": _token_found(s), "token_set": bool(s["sdtid"] or s["zip"]),
                          "ready": ok, "why_not": why, "active": n == act}
     return {"managed": managed(), "active": act, "slots": slots, "used_by": USED_BY, "last": _last(),
-            "tcs_state": _tcs_state()}
+            "unlock_set": bool(_env("ECLEAR_UNLOCK_HASH")), "tcs_state": _tcs_state()}
 
 
 # ───────────────────────── console password ─────────────────────────
+def _hash(code: str, salt: Optional[str] = None) -> str:
+    salt = salt or secrets.token_hex(8)
+    dk = hashlib.pbkdf2_hmac("sha256", code.encode("utf-8"), salt.encode("ascii"), 120_000).hex()
+    return f"{salt}${dk}"
+
+
 def _password_ok(pw: str) -> bool:
-    """The console's authorisation password - the SAME one the Credentials buttons ask for (SA_CONFIG_PASSWORD)."""
-    from core import short_allocation
-    return bool(short_allocation.check_password(pw))
+    """The Change-ID password (set in the Change ID popup; only a salted hash is stored). Not the Credentials password."""
+    stored = _env("ECLEAR_UNLOCK_HASH")
+    if not stored or "$" not in stored:
+        return False
+    salt, _, _dk = stored.partition("$")
+    return hmac.compare_digest(_hash(pw or "", salt), stored)
 
 
 def check_code(code: str) -> None:
-    """Raises ValueError (plain message) when the password is wrong or the entry is rate limited."""
+    """Raises ValueError (plain message) when the password is wrong / not set yet, or the entry is rate limited."""
     now = time.time()
     _fails[:] = [t for t in _fails if now - t < FAIL_WINDOW]
     if len(_fails) >= MAX_FAILS and now - _fails[-1] < LOCK_SECONDS:
         raise ValueError(f"Too many wrong passwords. Try again in {int(LOCK_SECONDS - (now - _fails[-1])) + 1} seconds.")
+    if not _env("ECLEAR_UNLOCK_HASH"):
+        raise ValueError("No Change-ID password is set yet. Create one first.")
     if not (code or "") or not _password_ok(code):
         _fails.append(now)
         raise ValueError("Wrong password.")
     _fails.clear()
+
+
+def verify(code: str) -> dict:
+    check_code(code)
+    return {}
+
+
+def set_unlock_code(new_code: str, current_code: str = "", who: str = "") -> dict:
+    """First time: just sets it. After that the current password is needed to change it."""
+    new_code = (new_code or "").strip()
+    if len(new_code) < 4:
+        raise ValueError("The password must be at least 4 characters.")
+    if _env("ECLEAR_UNLOCK_HASH"):
+        check_code(current_code)
+    _put({}, {"ECLEAR_UNLOCK_HASH": _hash(new_code)})
+    _audit(who, "eclear.unlock_code", {"changed": True})
+    return describe()
 
 
 # ───────────────────────── apply ─────────────────────────

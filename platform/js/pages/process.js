@@ -165,8 +165,8 @@
   });
 
   /* ── eclear ID switch: which of TWO IDs every process uses for TCS BANCS (MCX eclear). Server side: /ops/eclear-id (core/eclear_active.py).
-        Popup 1 (this TCS BANCS window) only SHOWS the ID in use (locked). "Change ID..." asks for the console password - exactly like the
-        Credentials buttons - then opens the Change popup (two ID cards, Switch). Each card has its own Edit and Token path popup.
+        Popup 1 (this TCS BANCS window) only SHOWS the ID in use (locked). "Change ID..." asks for the Change-ID password (its own password, set
+        here the first time - NOT the Credentials password), like the Credentials buttons do, then opens the Change popup (two ID cards, Switch). Each card has its own Edit and Token path popup.
         The password is kept in memory for 10 minutes only and is sent with every action (the server checks it each time).
         It applies from the next login. ── */
   let eclLast = null, eclPw = "", eclPwAt = 0;
@@ -200,10 +200,26 @@
   }
   /* popup: the password (same idea as the Credentials buttons) */
   function eclAsk() {
-    RMS.modal("Authorise", '<div style="font-size:13px;line-height:1.6;margin-bottom:12px">Changing the <b>eclear ID</b> is protected.<br>Enter your authorisation password to continue.</div>' +
-      '<div style="margin-bottom:6px;font-size:12px;opacity:.75">Password</div><input id="eclAskPw" type="password" autocomplete="off" placeholder="enter password" ' + eclInp(12) + '>' +
-      '<button class="btn sm primary" data-ecl="verify" style="width:100%;justify-content:center">Verify &amp; continue</button><div id="eclMsg" style="font-size:12px;min-height:16px;margin-top:8px"></div>', { width: 420, icon: "plug" });
-    setTimeout(() => { const i = document.getElementById("eclAskPw"); if (i) i.focus(); }, 60);
+    const create = eclLast && eclLast.ok && !eclLast.unlock_set;
+    RMS.modal("Authorise", create
+      ? '<div style="font-size:13px;line-height:1.6;margin-bottom:12px">Changing the <b>eclear ID</b> is protected.<br>Create a password for it now. You will enter it every time you press Change ID.</div>' +
+        '<div style="margin-bottom:6px;font-size:12px;opacity:.75">New password (at least 4 characters)</div><input id="eclNewPw" type="password" autocomplete="new-password" placeholder="new password" ' + eclInp(12) + '>' +
+        '<div style="margin-bottom:6px;font-size:12px;opacity:.75">Type it again</div><input id="eclNewPw2" type="password" autocomplete="new-password" placeholder="repeat password" ' + eclInp(12) + '>' +
+        '<button class="btn sm primary" data-ecl="create" style="width:100%;justify-content:center">Create &amp; continue</button><div id="eclMsg" style="font-size:12px;min-height:16px;margin-top:8px"></div>'
+      : '<div style="font-size:13px;line-height:1.6;margin-bottom:12px">Changing the <b>eclear ID</b> is protected.<br>Enter your Change-ID password to continue.</div>' +
+        '<div style="margin-bottom:6px;font-size:12px;opacity:.75">Password</div><input id="eclAskPw" type="password" autocomplete="off" placeholder="enter password" ' + eclInp(12) + '>' +
+        '<button class="btn sm primary" data-ecl="verify" style="width:100%;justify-content:center">Verify &amp; continue</button><div id="eclMsg" style="font-size:12px;min-height:16px;margin-top:8px"></div>',
+      { width: 420, icon: "plug" });
+    setTimeout(() => { const i = document.getElementById(create ? "eclNewPw" : "eclAskPw"); if (i) i.focus(); }, 60);
+  }
+  /* popup: change the Change-ID password */
+  function eclOpenPw() {
+    RMS.modal("Change the password",
+      '<div style="font-size:13px;line-height:1.6"><div style="margin-bottom:10px"><button class="btn sm ghost" data-ecl="change">Back</button></div>' +
+      '<div style="margin-bottom:4px;font-size:12px;opacity:.75">Current password</div><input id="eclCurPw" type="password" autocomplete="off" ' + eclInp(12) + '>' +
+      '<div style="margin-bottom:4px;font-size:12px;opacity:.75">New password (at least 4 characters)</div><input id="eclNewPw" type="password" autocomplete="new-password" ' + eclInp(12) + '>' +
+      '<div style="margin-bottom:4px;font-size:12px;opacity:.75">Type the new one again</div><input id="eclNewPw2" type="password" autocomplete="new-password" ' + eclInp(16) + '>' +
+      '<div style="display:flex;justify-content:flex-end"><button class="btn sm primary" data-ecl="savepw">Save</button></div><div id="eclMsg" style="font-size:12px;min-height:16px;margin-top:8px"></div></div>', { width: 420, icon: "plug" });
   }
   /* popup: the Change popup - two ID cards */
   function eclCardHtml(s, d) {
@@ -228,6 +244,7 @@
       '<button class="btn sm primary" data-ecl="switch" data-slot="' + other + '">Switch all to ID ' + other + "</button></div>" +
       (busy ? '<div style="font-size:12px;color:#f87171;margin-top:8px">A process is logged in to TCS BANCS right now. Switching is blocked until it is Free.</div>' : "") +
       (!o.ready ? '<div style="font-size:12px;color:#fbbf24;margin-top:8px">' + esc(o.why_not) + "</div>" : "") +
+      '<div style="margin-top:10px"><button class="btn sm ghost" data-ecl="pw">Change password</button></div>' +
       '<div id="eclMsg" style="font-size:12px;min-height:16px;margin-top:8px"></div></div>', { width: 600, icon: "plug" });
     if (msg) eclMsg(msg, ok !== false);
   }
@@ -257,23 +274,39 @@
   async function eclVerify() {
     const i = document.getElementById("eclAskPw"), pw = i ? i.value : "";
     eclMsg("Checking...", true);
-    let a; try { a = await (await fetch("/sa/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: pw }) })).json(); }
-    catch (e) { eclMsg("Could not reach the server.", false); return; }
-    if (!a || !a.ok) { eclMsg("Wrong password.", false); return; }
+    const r = await eclPost("verify", { code: pw });
+    if (!r || !r.ok) { eclMsg((r && r.error) || "Wrong password.", false); return; }
     eclPw = pw; eclPwAt = Date.now();
     await eclRefresh(); eclOpenChange();
   }
-  document.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target && ev.target.id === "eclAskPw") eclVerify(); });
+  async function eclCreate() {
+    const p1 = (document.getElementById("eclNewPw") || {}).value || "", p2 = (document.getElementById("eclNewPw2") || {}).value || "";
+    if (p1 !== p2) { eclMsg("The two passwords are not the same.", false); return; }
+    const r = await eclPost("unlock-code", { new_code: p1 });
+    if (!r || !r.ok) { eclMsg((r && r.error) || "Could not set it.", false); return; }
+    eclLast = r; eclPw = p1; eclPwAt = Date.now(); eclOpenChange("Password created.", true);
+  }
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target && ev.target.id === "eclAskPw") eclVerify();
+    if (ev.key === "Enter" && ev.target && ev.target.id === "eclNewPw2") eclCreate(); });
   document.addEventListener("click", async (ev) => {
     const b = ev.target && ev.target.closest ? ev.target.closest("[data-ecl]") : null;
     if (!b) return;
     const act = b.dataset.ecl, n = Number(b.dataset.slot || 0), val = (id) => { const e = document.getElementById(id); return e ? e.value : ""; };
-    if (act === "ask") { eclAsk(); return; }
+    if (act === "ask") { await eclRefresh(); eclAsk(); return; }
+    if (act === "create") { await eclCreate(); return; }
     if (act === "verify") { await eclVerify(); return; }
     if (act === "back") { eclPw = ""; await tcsRefresh(); await eclRefresh(); RMS.modal("TCS BANCS login (MCX eclear)", tcsDetailHtml(), { width: 520, icon: "plug" }); return; }
     if (!eclPwOk()) { eclPw = ""; eclAsk(); return; }                  // asked more than 10 minutes ago: ask again
     if (act === "change") { await eclRefresh(); eclOpenChange(); return; }
     if (act === "editslot") { eclOpenEdit(n); return; }
+    if (act === "pw") { eclOpenPw(); return; }
+    if (act === "savepw") {
+      const p1 = val("eclNewPw"), p2 = val("eclNewPw2");
+      if (p1 !== p2) { eclMsg("The two new passwords are not the same.", false); return; }
+      const r = await eclPost("unlock-code", { new_code: p1, current_code: val("eclCurPw") });
+      if (r && r.ok) { eclLast = r; eclPw = p1; eclPwAt = Date.now(); eclOpenChange("Password changed.", true); } else eclMsg((r && r.error) || "Could not change it", false);
+      return;
+    }
     if (act === "tokpath") { eclOpenTok(n); return; }
     if (act === "switch") {
       eclMsg("Switching...", true);

@@ -10,7 +10,7 @@ from unittest import mock
 
 from core import eclear_active as E
 
-KEYS = list(E.MANAGED_KEYS) + ["ECLEAR_ACTIVE", "SCHED_ENV_DIR"] + \
+KEYS = list(E.MANAGED_KEYS) + ["ECLEAR_ACTIVE", "ECLEAR_UNLOCK_HASH", "SCHED_ENV_DIR"] + \
        [f"ECLEAR_ID{n}_{f}" for n in (1, 2) for f in ("USER", "PASSWORD", "RSA_SDTID", "RSA_ZIP")]
 
 
@@ -35,9 +35,6 @@ class T(unittest.TestCase):
         self.p = mock.patch.object(E, "LOG_FILE", self.root / ".eclear_active.json")
         self.p.start()
         self.addCleanup(self.p.stop)
-        self.pw = mock.patch.object(E, "_password_ok", lambda pw: pw == "1234")      # the console's authorisation password
-        self.pw.start()
-        self.addCleanup(self.pw.stop)
         self.st = mock.patch.object(E, "_tcs_state", lambda: "free")
         self.st.start()
         self.addCleanup(self.st.stop)
@@ -51,6 +48,7 @@ class T(unittest.TestCase):
                 os.environ[k] = v
 
     def _ready_two(self):
+        E.set_unlock_code("1234")
         E.save_slot(2, "1234", "NEWID", "newpw")
         E.save_tokens("1234", {"2": {"sdtid": str(self.tok2)}})
 
@@ -64,7 +62,23 @@ class T(unittest.TestCase):
         self.assertEqual(os.environ["SA_MCX_DEPOSIT_USER"], "OLDID")
         self.assertNotIn("oldpw", str(d))                              # secrets never returned
 
-    def test_switch_needs_the_console_password(self):
+    def test_the_credentials_password_does_not_work_only_the_change_id_password(self):
+        os.environ["SA_CONFIG_PASSWORD"] = "cred-pw"
+        self.addCleanup(lambda: os.environ.pop("SA_CONFIG_PASSWORD", None))
+        with self.assertRaises(ValueError) as c:
+            E.verify("1234")                                           # nothing set yet
+        self.assertIn("No Change-ID password", str(c.exception))
+        E.set_unlock_code("1234")
+        self.assertNotIn("1234", (self.root / ".env.local").read_text(encoding="utf-8"))   # only a hash is stored
+        E.verify("1234")
+        with self.assertRaises(ValueError):
+            E.verify("cred-pw")
+        with self.assertRaises(ValueError):
+            E.set_unlock_code("5678", "nope")                          # changing it needs the current one
+        E.set_unlock_code("5678", "1234")
+        E.verify("5678")
+
+    def test_switch_needs_the_change_id_password(self):
         self._ready_two()
         for bad in ("wrong", ""):
             with self.assertRaises(ValueError) as c:
@@ -103,6 +117,7 @@ class T(unittest.TestCase):
         self.assertEqual(os.environ["SA_MCX_DEPOSIT_USER"], "OLDID")
 
     def test_refuses_a_slot_that_is_not_ready(self):
+        E.set_unlock_code("1234")
         with self.assertRaises(ValueError) as c:
             E.switch(2, "1234")                                        # slot 2 empty
         self.assertIn("ID 2", str(c.exception))
@@ -113,6 +128,7 @@ class T(unittest.TestCase):
             E.save_tokens("1234", {"2": {"sdtid": str(self.root / "missing.sdtid")}})   # a path that does not exist is refused
 
     def test_wrong_codes_are_rate_limited(self):
+        E.set_unlock_code("1234")
         E._fails.clear()
         for _ in range(E.MAX_FAILS):
             with self.assertRaises(ValueError):
@@ -124,6 +140,7 @@ class T(unittest.TestCase):
         E.check_code("1234")
 
     def test_editing_the_active_slot_updates_the_groups_and_blank_keeps(self):
+        E.set_unlock_code("1234")
         E.save_slot(1, "1234", "", "brandnew")
         self.assertEqual(os.environ["SA_MCX_DEPOSIT_PASSWORD"], "brandnew")
         self.assertEqual(os.environ["SA_MCX_DEPOSIT_USER"], "OLDID")   # blank user keeps

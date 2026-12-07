@@ -2456,7 +2456,7 @@ def ops_mcx_download_mode_set(body: _McxDownloadModeBody, request: Request):
 
 
 # ── MCX eclear (TCS BANCS) ID switch: which of two IDs every process uses (core/eclear_active.py) ───────────────────
-#   Locked: changing needs the console authorisation password (same as the Credentials buttons). Never switches while a process is logged in. Takes effect from the next login.
+#   Locked: changing needs the Change-ID password (its own password, not the Credentials one). Never switches while a process is logged in. Takes effect from the next login.
 @app.get("/ops/eclear-id")
 def ops_eclear_id_get():
     from core import eclear_active as _ea
@@ -2483,6 +2483,15 @@ class _EclearTokensBody(_OpsBaseModel):
     paths: dict = {}
 
 
+class _EclearVerifyBody(_OpsBaseModel):
+    code: str = ""
+
+
+class _EclearCodeBody(_OpsBaseModel):
+    new_code: str
+    current_code: str = ""
+
+
 def _eclear_call(fn, *a, **kw):
     try:
         return {"ok": True, **fn(*a, **kw)}
@@ -2490,6 +2499,19 @@ def _eclear_call(fn, *a, **kw):
         return {"ok": False, "error": str(_e)}
     except OSError as _e:
         return {"ok": False, "error": f"Could not save the change: {_e}"}
+
+
+@app.post("/ops/eclear-id/verify")
+def ops_eclear_id_verify(body: _EclearVerifyBody):
+    from core import eclear_active as _ea
+    return _eclear_call(_ea.verify, body.code)
+
+
+@app.post("/ops/eclear-id/unlock-code")
+def ops_eclear_id_unlock_code(body: _EclearCodeBody, request: Request):
+    from core import eclear_active as _ea
+    _who, _adm = _actor(request)
+    return _eclear_call(_ea.set_unlock_code, body.new_code, body.current_code, _who or "")
 
 
 @app.post("/ops/eclear-id/switch")
