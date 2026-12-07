@@ -812,7 +812,7 @@ def record_of(rec: dict) -> dict:
 # ==========================================================================
 # 📗 Employee_Resign.xlsx  (saved next to the script, never attached to the mail)
 # ==========================================================================
-REPLY_PARSER = 6                  # bump when reply parsing changes: mailbox is then re-read once
+REPLY_PARSER = 7                 # bump when reply parsing changes: mailbox is then re-read once
 
 
 def norm(text: str) -> str:
@@ -1030,6 +1030,27 @@ def parse_code_tables_by_name(page: str, sent: dict) -> dict:
     return {emp: {"Trading a/c": ", ".join(codes)} for emp, codes in out.items()}
 
 
+_EMP_IN_LINE = re.compile(r"(?<![A-Za-z0-9])([A-Z]\d{6,8})(?![A-Za-z0-9])", re.I)
+
+
+def parse_amount_lines(text: str, sent: dict) -> dict:
+    """Jagesh's other way of answering: plain lines  '8BAA2293 - 1710.43 (M0214667)'  (client code, amount, Emp ID in brackets).
+    -> {EMP ID: '8BAA2293 - 1710.43, 8BAA2311 - 3738.31'}. Only lines that carry BOTH a code-amount pair and an Emp ID
+    that we mailed about are used; the same pair is never added twice."""
+    known = {k.upper() for k in sent}
+    out: dict[str, list] = {}
+    for ln in (text or "").splitlines():
+        emps = [e.upper() for e in _EMP_IN_LINE.findall(ln) if e.upper() in known]
+        m = PAIR_RE.search(ln)
+        if len(set(emps)) != 1 or not m:
+            continue
+        amt = re.sub(r"\s+", "", m.group("amt"))
+        pair = m.group("code").upper() + " - " + amt
+        if pair not in out.setdefault(emps[0], []):
+            out[emps[0]].append(pair)
+    return {e: ", ".join(p) for e, p in out.items() if p}
+
+
 def parse_reply(msg, sent: dict) -> dict:
     """What did the person ADD to our table? Compared with what we sent:
     - any column that is not one of ours (e.g. 'S/F AMOUNT', 'Terminal Id Status', 'trading a/c')
@@ -1058,6 +1079,11 @@ def parse_reply(msg, sent: dict) -> dict:
         text = cut_quoted_text(plain)
     else:
         text = BeautifulSoup(cut_quoted_html(page), "html.parser").get_text("\n", strip=True)
+    if not changes:                                  # plain lines: 'CLIENT CODE - amount (EMP ID)'
+        for emp, val in parse_amount_lines(text, sent).items():
+            changes.setdefault(emp, {})["S/F amount"] = val
+        if changes:
+            tables = {**tables, **{e: {} for e in changes}}
     lines = [re.sub(r"\s+", " ", ln).strip() for ln in text.splitlines()]
     lines = [ln for ln in lines if ln and not re.fullmatch(r"(?i)(dear\b.*|hi\b.*|hello\b.*|sir,?|team,?|thanks?.*|regards?,?)", ln)]
     first = lines[0] if lines else ""

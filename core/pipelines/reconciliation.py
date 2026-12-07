@@ -891,11 +891,29 @@ def get_token_popup(attempt, max_attempts, error_msg=None):
         _rt = _tos.getenv('RMS_REPO_ROOT', '')
         if _rt and _rt not in _sys.path: _sys.path.insert(0, _rt)
         from core import mcx_soft_token as _mst
-        if _mst.auto_mode():
-            global _AUTO_TOK
-            if globals().get("_AUTO_TOK") is None:
-                _AUTO_TOK = _mst.load_token()
-            return _mst.next_code(_AUTO_TOK, attempt, log=print)
+        if _mst.switch_state()["enabled"]:
+            try:
+                import securid  # this script may run in its own venv without python-securid
+                _have = True
+            except Exception:
+                _have = False
+            if _have:
+                global _AUTO_TOK
+                if globals().get("_AUTO_TOK") is None:
+                    _AUTO_TOK = _mst.load_token()
+                return _mst.next_code(_AUTO_TOK, attempt, log=print)
+            # no python-securid here: the console's own Python makes the code (same seed, same rules)
+            import subprocess as _sp
+            _py = _tos.getenv("RMS_CONSOLE_PYTHON", "")
+            if _py and _tos.path.exists(_py):
+                _src = ("import sys; sys.path.insert(0, %r); from core import mcx_soft_token as m; "
+                        "print('CODE=' + str(m.next_code(m.load_token(), %d, log=lambda *a: None)))" % (_rt, int(attempt or 1)))
+                _r = _sp.run([_py, "-c", _src], capture_output=True, text=True, timeout=400, cwd=_rt or None)
+                for _ln in (_r.stdout or "").splitlines():
+                    if _ln.startswith("CODE="):
+                        print("Token filled automatically (console Python).", flush=True)
+                        return _ln[5:].strip()
+                raise RuntimeError((_r.stderr or _r.stdout or "no code").strip().splitlines()[-1])
     except Exception as _e:
         print("Automatic RSA code not used (%s) - asking in the dashboard instead." % _e, flush=True)
     _dir = _tos.getenv("SA_OUTPUT_DIR", r"C:\\SHORT ALLOCATION")
@@ -970,6 +988,7 @@ def run_script(script, cwd, timeout_min):
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
     env["PYTHONUNBUFFERED"] = "1"
+    env["RMS_CONSOLE_PYTHON"] = sys.executable          # lets a script in its own venv get the RSA code from the console's Python
     p = subprocess.Popen([script_python(), "-u", str(script)], cwd=str(cwd),
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
     q = queue.Queue()
