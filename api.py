@@ -7374,7 +7374,7 @@ def reco_dl_status():
             status = "failed"                      # stopped / killed
             s = {**s, "msg": s.get("msg") or "stopped"}
         out[k] = {"running": bool(slot.get("running")), "status": status,
-                  "msg": s.get("msg", ""), "time": s.get("time", "")}
+                  "msg": s.get("msg", ""), "time": s.get("time", ""), "step": s.get("step", "")}
     return out
 
 

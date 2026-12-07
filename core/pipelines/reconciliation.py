@@ -1243,6 +1243,20 @@ def make_mcx_positionbook(src, dest):
         wb.close()
 
 
+SEARCH_NEEDED_COLUMNS = ("UCC Code", "Instrument", "Security symbol", "Series", "Quantity", "Haircut/Var")
+
+
+def search_missing_columns(path):
+    """Columns the T1 HOLDING script reads from SearchResults that are not in the file (header row found by 'UCC Code')."""
+    import pandas as pd
+    df = pd.read_excel(path, header=None, dtype=str, nrows=40)
+    for i in range(len(df)):
+        heads = [str(x).strip().lower() for x in df.iloc[i].tolist()]
+        if "ucc code" in heads:
+            return [c for c in SEARCH_NEEDED_COLUMNS if c.lower() not in heads]
+    return list(SEARCH_NEEDED_COLUMNS)
+
+
 def search_rows(path):
     import pandas as pd
     df = pd.read_excel(path, header=None, dtype=str)
@@ -1276,30 +1290,166 @@ def fetch_search_results(t1_dir, stamp):
             copy_to(cached, t1_dir, "SearchResults.xlsx")
             log(f"   ✔ Using today's already-downloaded SearchResults ({n} rows) — MCX login skipped")
             return
-    set_current(None, "Search Result (BANCS) — token needed")      # only when a real download is needed
+    set_current(None, "Search Result (BANCS) - starting")      # only when a real download is needed
     sr = download_search()
     copy_to(sr, t1_dir, "SearchResults.xlsx")
 
 
+SEARCH_STEPS = 6
+# (text found in a line of the downloader's output) -> (step number, what is happening). First match wins, top to bottom.
+_SEARCH_PHASES = [
+    ("Token required", 3, "waiting for the RSA token in the pop-up"),
+    ("RSA code refused", 3, "RSA code refused - trying the next one"),
+    ("Session ended", 1, "session ended - logging in again"),
+    ("session expired", 1, "session expired - logging in again"),
+    ("RSK136 DOWNLOADED", 6, "file saved"),
+    ("writing the Excel", 6, "saving the Excel file"),
+    ("export QUEUED", 5, "export queued on the portal (queue method)"),
+    ("not generated yet", 5, "waiting for the portal to generate the file (queue method)"),
+    ("got ", 5, "rows received from the portal"),
+    ("RSK136 search", 5, "reading the Search Results grid (the portal can take a few minutes)"),
+    ("open the RSK136 page", 5, "opening the Search Results page"),
+    ("Logged in.", 4, "logged in"),
+    ("STEP 4", 4, "finishing the login"),
+    ("FINAL LOGIN", 4, "final login"),
+    ("final login", 4, "final login"),
+    ("entity:", 3, "RSA code accepted"),
+    ("RSA code check", 3, "checking the RSA code"),
+    ("waiting for the RSA code", 3, "getting the RSA code"),
+    ("TOKEN STEP", 3, "RSA code step"),
+    ("Saved password accepted", 2, "password accepted"),
+    ("password check", 2, "checking the password"),
+    ("PASSWORD STEP", 2, "password step"),
+    ("Opening session", 1, "opening the TCS BANCS session"),
+    ("open the login page", 1, "opening the TCS BANCS login page"),
+    ("Grid view", 1, "starting (grid view)"),
+    ("Logging in to TCS BANCS", 1, "logging in (queue method)"),
+]
+
+
+def search_phase(line):
+    """One line of the downloader's output -> (step, text) or None."""
+    for key, n, txt in _SEARCH_PHASES:
+        if key.lower() in line.lower():
+            m = re.search(r"got (\d+) rows", line)
+            if key == "got " and not m:
+                continue
+            if key == "got ":
+                txt = f"{m.group(1)} rows received from the portal"
+            m2 = re.search(r"not generated yet \((\d+)s\)", line)
+            if m2:
+                txt += f" ({m2.group(1)}s)"
+            return n, txt
+    return None
+
+
+def write_dl_step(kind, text):
+    """Live 'where are we' text for a stand-alone download (only while its own state says running)."""
+    try:
+        f = _dl_state_file(kind)
+        d = json.loads(f.read_text(encoding="utf-8"))
+        if d.get("status") == "running":
+            d["step"] = text
+            f.write_text(json.dumps(d), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _run_child_live(cmd, env, cwd, timeout_min, on_line):
+    p = subprocess.Popen(cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+    q = queue.Queue()
+
+    def reader():
+        for raw in iter(p.stdout.readline, b""):
+            q.put(raw)
+        q.put(None)
+
+    threading.Thread(target=reader, daemon=True).start()
+    deadline = time.time() + timeout_min * 60
+    timed_out = False
+    while True:
+        try:
+            raw = q.get(timeout=1)
+        except queue.Empty:
+            if time.time() > deadline:
+                timed_out = True
+                try:
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+                except Exception:
+                    p.kill()
+                break
+            continue
+        if raw is None:
+            break
+        line = raw.decode("utf-8", "replace").rstrip("\r\n")
+        if line.strip():
+            log(f"   │ {line}")
+            on_line(line)
+    try:
+        p.wait(timeout=30)
+    except Exception:
+        pass
+    return p.returncode, timed_out
+
+
 def download_search():
-    """Download MCX SearchResults.xlsx (RSA token) into DOWNLOADS\\<ddmmyyyy>\\. Returns the file path."""
-    src = script_path(SEARCH_SCRIPT_NAME)
-    if not src:
-        raise RecoStop(f"{SEARCH_SCRIPT_NAME} not found in {codes_dir()}")
+    """MCX SearchResults.xlsx -> DOWNLOADS\\<ddmmyyyy>\\bancs\\SearchResults.xlsx.
+
+    Same method as every other MCX download of the console: the shared RSK136 downloader (core/pipelines/tcs_rsk136.py) -
+    grid view (reads the rows straight from the portal, no export queue) or, when the TCS BANCS switch says "queue",
+    the queued export. One login, the RSA code filled automatically when the Token auto-fill switch is ON (otherwise the
+    dashboard pop-up), the active eclear ID (Change ID) and the session lock shared with the other MCX downloads.
+    The step it has reached is shown live on the dashboard."""
     save_dir = downloads_dir() / dmy(date.today()) / "bancs"
     save_dir.mkdir(parents=True, exist_ok=True)
-    patched = patch_search_script(src, runtime_dir() / "search_results_run.py", save_dir)
-    log("   A token pop-up will appear in the dashboard — enter the RSA token.")
+    script = _REPO / "core" / "pipelines" / "tcs_rsk136.py"
+    if not script.exists():
+        raise RecoStop("core/pipelines/tcs_rsk136.py is missing in the console folder.")
+    env = os.environ.copy()
+    env.update({"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1",
+                "MCX_DEPOSIT_CALLER": "reco", "RMS_REPO_ROOT": str(_REPO)})
+    ru, rp = os.getenv("RECO_MCX_USER", "").strip(), os.getenv("RECO_MCX_PASSWORD", "").strip()
+    if ru:
+        env["SA_MCX_DEPOSIT_USER"] = ru               # this process' own eclear login (Credentials / Change ID)
+    if rp:
+        env["SA_MCX_DEPOSIT_PASSWORD"] = rp
+    try:
+        from core import mcx_grid as _g
+        mode = _g.get_mode()
+    except Exception:
+        mode = "grid"
+    log(f"   Method: {'grid view (fast)' if mode == 'grid' else 'queue + export (previous)'}  -  "
+        "the RSA code is filled automatically when Token auto-fill is ON, otherwise a pop-up asks for it.")
+    state = {"last": ""}
+
+    def on_line(line):
+        ph = search_phase(line)
+        if not ph or ph[1] == state["last"]:
+            return
+        state["last"] = ph[1]
+        text = f"step {ph[0]} of {SEARCH_STEPS} - {ph[1]}"
+        set_current(None, "Search Result (BANCS) - " + text)
+        write_dl_step("search", text)
+
+    set_current(None, "Search Result (BANCS) - step 1 of %d - starting" % SEARCH_STEPS)
+    write_dl_step("search", "step 1 of %d - starting" % SEARCH_STEPS)
     t0 = time.time()
-    rc, lines, to = run_script(patched, runtime_dir(), SEARCH_TIMEOUT_MIN)
-    sr = save_dir / "SearchResults.xlsx"
+    rc, to = _run_child_live([sys.executable, "-u", str(script), "--out", str(save_dir)], env, _REPO, SEARCH_TIMEOUT_MIN, on_line)
     if to:
         raise RecoStop(f"SearchResults download took longer than {SEARCH_TIMEOUT_MIN} minutes.")
-    if not sr.exists() or sr.stat().st_mtime < t0 - 5:
-        raise RecoStop("SearchResults.xlsx was not downloaded (token / login / export problem) — see the log.")
+    got = sorted((p for p in save_dir.glob("SearchResults_*.xlsx") if p.stat().st_mtime >= t0 - 5),
+                 key=lambda p: p.stat().st_mtime)
+    if rc != 0 or not got:
+        raise RecoStop("SearchResults was not downloaded (login / RSA code / portal problem) - see the log above.")
+    sr = save_dir / "SearchResults.xlsx"
+    shutil.copy2(got[-1], sr)
     n = search_rows(sr)
     if n <= 0:
         raise RecoStop("SearchResults.xlsx has no data rows.")
+    miss = search_missing_columns(sr)
+    if miss:
+        raise RecoStop("The downloaded SearchResults has no column(s): " + ", ".join(miss)
+                       + " - the T1 HOLDING script needs them. Nothing was run.")
     log(f"   ✔ SearchResults.xlsx downloaded ({n} rows)  →  {sr}")
     return sr
 
@@ -1424,8 +1574,6 @@ def _run(procs):
     for p in procs:
         if not script_path(SCRIPT_NAMES[p]):
             raise RecoStop(f"Script missing: {SCRIPT_NAMES[p]} — put it in {codes_dir()}")
-    if "T1 HOLDING" in procs and not script_path(SEARCH_SCRIPT_NAME):
-        raise RecoStop(f"Script missing: {SEARCH_SCRIPT_NAME} — put it in {codes_dir()}")
     purge_old()
 
     state = load_state(today)
