@@ -67,8 +67,9 @@ class ActPrevDay(unittest.TestCase):
 
     def test_neither_report_matches_blocks(self):
         from datetime import date
-        plan = D.make_plan(self.CAND, self.rep("6KAA3341", "4217.55"),
-                           {"date": date(2026, 12, 7), "data": self.rep("6KAA3341", "-500")})
+        cand = dict(self.CAND, cells=dict(self.CAND["cells"], Jagesh="6KAA3341 - 700"))
+        plan = D.make_plan(cand, self.rep("6KAA3341", "-500"),
+                           {"date": date(2026, 12, 7), "data": self.rep("6KAA3341", "-900")})
         self.assertEqual(plan["status"], "BLOCKED")
         self.assertIn("risk report of 07-12-2026", plan["problems"][0])
         self.assertIn("risk report of today", plan["problems"][0])
@@ -76,8 +77,33 @@ class ActPrevDay(unittest.TestCase):
     def test_same_day_reply_uses_today_only(self):
         plan = D.make_plan(self.CAND, self.rep("6KAA3341", "-81.24"))
         self.assertEqual(plan["status"], "READY")
-        plan = D.make_plan(self.CAND, self.rep("6KAA3341", "4217.55"))
+        cand = dict(self.CAND, cells=dict(self.CAND["cells"], Jagesh="6KAA3341 - 300"))
+        plan = D.make_plan(cand, self.rep("6KAA3341", "4217.55"))
         self.assertEqual(plan["status"], "BLOCKED")
+
+    def test_small_gap_risk_report_is_final(self):
+        from datetime import date
+        prev = {"date": date(2026, 12, 7), "data": self.rep("6KAA3341", "5209.16")}      # Milan's real figures
+        plan = D.make_plan(self.CAND, self.rep("6KAA3341", "4217.55"), prev)
+        self.assertEqual(plan["status"], "READY")
+        self.assertEqual(plan["total"], 0)                                   # the risk report (no shortfall) is final
+        self.assertIn("6KAA3341 81.24 (risk report nil)", plan["remarks"])
+        self.assertTrue(any("RISK REPORT is taken as final" in n for n in plan["notes"]))
+
+    def test_gap_over_the_cap_still_blocks(self):
+        from datetime import date
+        cand = dict(self.CAND, cells=dict(self.CAND["cells"], Jagesh="6KAA3341 - 150.00"))
+        plan = D.make_plan(cand, self.rep("6KAA3341", "4217.55"),
+                           {"date": date(2026, 12, 7), "data": self.rep("6KAA3341", "5209.16")})
+        self.assertEqual(plan["status"], "BLOCKED")
+        self.assertIn("more than 100 rupees", plan["problems"][0])
+
+    def test_cap_counts_the_report_amount_when_it_shows_a_shortfall(self):
+        cand = dict(self.CAND, cells=dict(self.CAND["cells"], Jagesh="6KAA3341 - 150.00"))
+        plan = D.make_plan(cand, self.rep("6KAA3341", "-200"))               # gap 50 -> report (200) is final
+        self.assertEqual(plan["status"], "READY")
+        self.assertEqual(plan["total_str"], D.fmt_amt(D.Decimal("200")))
+        self.assertIn("(risk report 200", plan["remarks"])
 
     def test_finds_the_report_of_an_earlier_day(self):
         import os

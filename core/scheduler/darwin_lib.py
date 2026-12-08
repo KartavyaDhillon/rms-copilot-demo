@@ -124,6 +124,9 @@ ACT_TOLERANCE_PCT = 1.0            # Jagesh's amount must be within this % of th
 ACT_PREV_DAY_CHECK = True          # Jagesh replied on an EARLIER day than this run: his amounts are also checked against the risk report
                                    # of the day he replied (his figures were true on that day); either report matching is enough
 ACT_PREV_LOOKBACK_DAYS = 4         # no report on the reply day itself (weekend / holiday): the newest one up to this many days before
+ACT_MISMATCH_CAP = 100             # rupees. Jagesh's amount matches NEITHER risk report (reply day / today) but is within this many
+                                   # rupees of today's report: the RISK REPORT is taken as the final figure, the form is submitted and
+                                   # Final Remarks shows Jagesh's figure with "(risk report ...)". Bigger gap = the step STOPS. 0 = off.
 ACT_MANUAL = {}                    # {"M0214647": {"Manohar": "NA", "Jagesh": "NA", "Anuj": "..."}} for replies NOT in a table
 ACT_SKIP_EMP_IDS = []              # Emp IDs the Act step must leave alone
 ACT_ALERT_TO = []                  # who is e-mailed when the Act step stops on a mismatch (configure() sets the sender)
@@ -1657,7 +1660,7 @@ def make_plan(cand: dict, risk: dict, risk_prev: dict | None = None) -> dict:
     cells = cand["cells"]
     plan = {"emp": cand["key"], "name": cand["v"].get("name", ""), "status": "READY", "problems": [], "notes": [],
             "m_text": cells["Manohar"], "j_text": cells["Jagesh"], "a_text": cells["Anuj"],
-            "m_accts": [], "j_accts": [], "j_zero": False}
+            "m_accts": [], "j_accts": [], "j_zero": False, "j_flag": {}}
     problems = plan["problems"]
     codes_m, p1 = parse_manohar(cells["Manohar"])
     pairs, plan["j_zero"], p2 = parse_jagesh(cells["Jagesh"])
@@ -1695,10 +1698,20 @@ def make_plan(cand: dict, risk: dict, risk_prev: dict | None = None) -> dict:
             seen.append(f"{label} {ACT_RISK_COLUMN} {fmt_amt(val)} (shortfall {fmt_amt(amt)})")
             if good and chosen is None:
                 chosen = (label, val, row, amt)
+        if chosen is None and ACT_MISMATCH_CAP and looks[-1][1]:
+            val, row = looks[-1][1]                         # today's report is the final word, but only for a small gap
+            amt = shortfall_of(val)
+            gap = abs(abs(said) - amt)
+            if gap <= Decimal(str(ACT_MISMATCH_CAP)):
+                chosen = ("risk report of today (final)", val, row, amt)
+                plan["j_flag"][code] = "(risk report nil)" if amt == 0 else f"(risk report {fmt_amt(amt)})"
+                plan["notes"].append(f"a/c {code}: Jagesh says {fmt_amt(said)} but the risk report shows {fmt_amt(amt)} "
+                                     f"(difference {fmt_amt(gap)}, within the {ACT_MISMATCH_CAP} rupee limit) - the RISK REPORT is taken as final")
         if chosen is None:
             if seen:
                 problems.append(f"Jagesh says a/c {code} = {fmt_amt(said)} but " + "; ".join(seen)
-                                + f" - difference is more than {ACT_TOLERANCE_PCT}%")
+                                + f" - difference is more than {ACT_TOLERANCE_PCT}%"
+                                + (f" and more than {ACT_MISMATCH_CAP} rupees" if ACT_MISMATCH_CAP else ""))
             else:
                 problems += looks[-1][2] or [f"a/c {code} is not in the risk report"]
             continue
@@ -1723,7 +1736,9 @@ def make_plan(cand: dict, risk: dict, risk_prev: dict | None = None) -> dict:
 def build_remarks(plan: dict, limit: int = 200) -> str:
     m = ", ".join(f"{c} ({fmt_amt(a)})" for c, a, _, _ in plan["m_accts"]) or "NA"
     if plan["j_accts"]:
-        j = ", ".join(f"{c} {fmt_amt(a)}" for c, _, _, a in plan["j_accts"])
+        flags = plan.get("j_flag", {})
+        j = ", ".join((f"{c} {fmt_amt(abs(sd))} {flags[c]}" if c in flags else f"{c} {fmt_amt(a)}")
+                      for c, sd, _, a in plan["j_accts"])
     else:
         j = "Zero" if re.sub(r"[^a-z0-9]", "", plan["j_text"].lower()) in ("zero", "0", "000", "nil") else "NA"
     a = " ".join(plan["a_text"].split())
