@@ -87,7 +87,7 @@ class ActPrevDay(unittest.TestCase):
         plan = D.make_plan(self.CAND, self.rep("6KAA3341", "4217.55"), prev)
         self.assertEqual(plan["status"], "READY")
         self.assertEqual(plan["total"], 0)                                   # the risk report (no shortfall) is final
-        self.assertIn("6KAA3341 81.24 (risk report nil)", plan["remarks"])
+        self.assertIn("S/F amount 6KAA3341 81.24 as received from Jagesh but risk report has 0, Terminal", plan["remarks"])
         self.assertTrue(any("RISK REPORT is taken as final" in n for n in plan["notes"]))
 
     def test_gap_over_the_cap_still_blocks(self):
@@ -103,7 +103,7 @@ class ActPrevDay(unittest.TestCase):
         plan = D.make_plan(cand, self.rep("6KAA3341", "-200"))               # gap 50 -> report (200) is final
         self.assertEqual(plan["status"], "READY")
         self.assertEqual(plan["total_str"], D.fmt_amt(D.Decimal("200")))
-        self.assertIn("(risk report 200", plan["remarks"])
+        self.assertIn("6KAA3341 150 as received from Jagesh but risk report has 200", plan["remarks"])
 
     def test_finds_the_report_of_an_earlier_day(self):
         import os

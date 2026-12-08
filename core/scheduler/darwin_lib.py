@@ -1704,7 +1704,7 @@ def make_plan(cand: dict, risk: dict, risk_prev: dict | None = None) -> dict:
             gap = abs(abs(said) - amt)
             if gap <= Decimal(str(ACT_MISMATCH_CAP)):
                 chosen = ("risk report of today (final)", val, row, amt)
-                plan["j_flag"][code] = "(risk report nil)" if amt == 0 else f"(risk report {fmt_amt(amt)})"
+                plan["j_flag"][code] = "0" if amt == 0 else fmt_amt(amt)          # what the risk report has for this account
                 plan["notes"].append(f"a/c {code}: Jagesh says {fmt_amt(said)} but the risk report shows {fmt_amt(amt)} "
                                      f"(difference {fmt_amt(gap)}, within the {ACT_MISMATCH_CAP} rupee limit) - the RISK REPORT is taken as final")
         if chosen is None:
@@ -1737,15 +1737,23 @@ def build_remarks(plan: dict, limit: int = 200) -> str:
     m = ", ".join(f"{c} ({fmt_amt(a)})" for c, a, _, _ in plan["m_accts"]) or "NA"
     if plan["j_accts"]:
         flags = plan.get("j_flag", {})
-        j = ", ".join((f"{c} {fmt_amt(abs(sd))} {flags[c]}" if c in flags else f"{c} {fmt_amt(a)}")
+        j = ", ".join((f"{c} {fmt_amt(abs(sd))}" if c in flags else f"{c} {fmt_amt(a)}")
                       for c, sd, _, a in plan["j_accts"])
     else:
         j = "Zero" if re.sub(r"[^a-z0-9]", "", plan["j_text"].lower()) in ("zero", "0", "000", "nil") else "NA"
     a = " ".join(plan["a_text"].split())
     tail = f", Total shortfall {plan['total_str']}" if plan["total"] != 0 else ""
+    # Jagesh's figure was accepted although it differs from the risk report (small gap): say so in plain words
+    flags = {c: v for c, v in plan.get("j_flag", {}).items() if any(c == x[0] for x in plan["j_accts"])}
+    if len(flags) == 1:
+        jx = f" but risk report has {next(iter(flags.values()))}"
+    elif flags:
+        jx = " but risk report has " + ", ".join(f"{v} for {c}" for c, v in flags.items())
+    else:
+        jx = ""
     text = ""
     for sep in (" as received from ", " per "):
-        text = f"Trading A/c - {m}{sep}Manohar, S/F amount {j}{sep}Jagesh, {a}{sep}Anuj{tail}"
+        text = f"Trading A/c - {m}{sep}Manohar, S/F amount {j}{sep}Jagesh{jx}, {a}{sep}Anuj{tail}"
         if len(text) <= limit:
             return text
     return text[:limit]
