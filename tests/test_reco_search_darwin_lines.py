@@ -46,5 +46,56 @@ class AmountLines(unittest.TestCase):
         self.assertEqual(D.parse_amount_lines("8BAA2293 - 10 (M9999999)\n8BAA2293 - 10", self.SENT), {})
 
 
+
+class ActPrevDay(unittest.TestCase):
+    """Jagesh replied on an earlier day: his figure is also checked against the risk report of that day."""
+    from datetime import date as _d
+    CAND = {"key": "M0214604", "v": {"name": "Milan"}, "j_date": _d(2026, 12, 7),
+            "cells": {"Manohar": "NA", "Jagesh": "6KAA3341 - 81.24", "Anuj": "Terminal Id Is Not Allotted"}}
+
+    @staticmethod
+    def rep(code, val):
+        return {code: [{"shortfall": str(val), "comp": "", "name": "X"}]}
+
+    def test_matches_the_reply_day_report(self):
+        from datetime import date
+        plan = D.make_plan(self.CAND, self.rep("6KAA3341", "4217.55"),
+                           {"date": date(2026, 12, 7), "data": self.rep("6KAA3341", "-81.24")})
+        self.assertEqual(plan["status"], "READY")
+        self.assertEqual(plan["total_str"], D.fmt_amt(D.Decimal("81.24")))
+        self.assertTrue(any("accepted" in n for n in plan["notes"]))
+
+    def test_neither_report_matches_blocks(self):
+        from datetime import date
+        plan = D.make_plan(self.CAND, self.rep("6KAA3341", "4217.55"),
+                           {"date": date(2026, 12, 7), "data": self.rep("6KAA3341", "-500")})
+        self.assertEqual(plan["status"], "BLOCKED")
+        self.assertIn("risk report of 07-12-2026", plan["problems"][0])
+        self.assertIn("risk report of today", plan["problems"][0])
+
+    def test_same_day_reply_uses_today_only(self):
+        plan = D.make_plan(self.CAND, self.rep("6KAA3341", "-81.24"))
+        self.assertEqual(plan["status"], "READY")
+        plan = D.make_plan(self.CAND, self.rep("6KAA3341", "4217.55"))
+        self.assertEqual(plan["status"], "BLOCKED")
+
+    def test_finds_the_report_of_an_earlier_day(self):
+        import os
+        from datetime import date
+        d = Path(tempfile.mkdtemp())
+        (d / "RISK_REPORT_07122026.csv").write_text("ACCOUNTID,ShortFall\n", encoding="utf-8")
+        old = os.environ.get("SA_COMMON_DIR")
+        os.environ["SA_COMMON_DIR"] = str(d)
+        try:
+            self.assertEqual(D.risk_file_for(date(2026, 12, 7))[1], date(2026, 12, 7))
+            self.assertEqual(D.risk_file_for(date(2026, 12, 8), 4)[1], date(2026, 12, 7))
+            self.assertIsNone(D.risk_file_for(date(2026, 12, 8)))
+        finally:
+            if old is None:
+                os.environ.pop("SA_COMMON_DIR", None)
+            else:
+                os.environ["SA_COMMON_DIR"] = old
+
+
 if __name__ == "__main__":
     unittest.main()

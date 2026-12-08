@@ -121,6 +121,9 @@ ACT_REQUIRE = ("Manohar", "Jagesh", "Anuj")      # an employee is handled only a
 ACT_RISK_COLUMN = "ShortFall"      # column read from RISK_REPORT_<ddmmyyyy>.csv (today's file, COMMON FILES)
                                    # (a NEGATIVE ShortFall counts by its size, a POSITIVE one counts as 0)
 ACT_TOLERANCE_PCT = 1.0            # Jagesh's amount must be within this % of the risk report, else the step STOPS
+ACT_PREV_DAY_CHECK = True          # Jagesh replied on an EARLIER day than this run: his amounts are also checked against the risk report
+                                   # of the day he replied (his figures were true on that day); either report matching is enough
+ACT_PREV_LOOKBACK_DAYS = 4         # no report on the reply day itself (weekend / holiday): the newest one up to this many days before
 ACT_MANUAL = {}                    # {"M0214647": {"Manohar": "NA", "Jagesh": "NA", "Anuj": "..."}} for replies NOT in a table
 ACT_SKIP_EMP_IDS = []              # Emp IDs the Act step must leave alone
 ACT_ALERT_TO = []                  # who is e-mailed when the Act step stops on a mismatch (configure() sets the sender)
@@ -1544,6 +1547,34 @@ def risk_report_path() -> Path:
     return (Path(common) if common else HERE) / name
 
 
+def risk_file_for(day: date, lookback: int = 0):
+    """RISK_REPORT of `day` (or, with lookback, the newest one up to that many days earlier): COMMON FILES, this folder, then
+    the day folders of COMMON FILES\\BACKUP FILES AUTOMATED (also inside month folders). -> (path, its date) or None."""
+    common = (os.getenv("SA_COMMON_DIR") or "").strip()
+    bases = ([Path(common)] if common else []) + [HERE]
+    backups = []
+    if common:
+        for nm in ("BACKUP FILES AUTOMATED", "BACKUP FILES"):
+            if (Path(common) / nm).is_dir():
+                backups.append(Path(common) / nm)
+    for back in range(0, max(0, lookback) + 1):
+        d = day - timedelta(days=back)
+        stem = f"RISK_REPORT_{d:%d%m%Y}"
+        for base in bases:
+            for f in sorted(base.glob(stem + "*.csv")):
+                return f, d
+        try:
+            from core import backup_archive as _ba
+            for root in backups:
+                for name, path in _ba.iter_day_dirs(root):
+                    if _ba.parse_day(name) == d:
+                        for f in sorted(Path(path).glob(stem + "*.csv")):
+                            return f, d
+        except Exception:
+            pass
+    return None
+
+
 def read_risk(path: Path, codes: set) -> dict:
     """Streams the (huge) csv once and keeps only the wanted accounts: {code: [ {shortfall, comp, name}, ... ]}"""
     found: dict[str, list] = {c: [] for c in codes}
@@ -1582,12 +1613,17 @@ def act_candidates(state: dict, skip: set) -> tuple[list, list]:
             continue
         batches = [b for b in state["batches"] if key in b.get("keys", [])]
         batch = batches[-1] if batches else None
-        cells, why = {}, []
+        cells, why, j_date = {}, [], None
         for role in ACT_REQUIRE:
             row = None
             for r in (batch or {}).get("replies", {}).values():
                 if r.get("role") == role:
                     row = {k.upper(): c for k, c in (r.get("rows") or {}).items()}.get(key.upper())
+                    if role == "Jagesh" and row is not None:
+                        try:
+                            j_date = datetime.strptime(str(r.get("received_at", ""))[:10], "%Y-%m-%d").date()
+                        except ValueError:
+                            j_date = None
             if row is None:
                 why.append(f"{role} has not replied for this employee yet")
                 continue
@@ -1598,7 +1634,7 @@ def act_candidates(state: dict, skip: set) -> tuple[list, list]:
                 why.append(f"{role} left the cell blank")
             else:
                 cells[role] = cell
-        (waiting if why else ready).append({"key": key, "v": v, "cells": cells, "why": why})
+        (waiting if why else ready).append({"key": key, "v": v, "cells": cells, "why": why, "j_date": j_date})
     return ready, waiting
 
 
@@ -1617,7 +1653,7 @@ def lookup(risk: dict, code: str, problems: list):
         return None
 
 
-def make_plan(cand: dict, risk: dict) -> dict:
+def make_plan(cand: dict, risk: dict, risk_prev: dict | None = None) -> dict:
     cells = cand["cells"]
     plan = {"emp": cand["key"], "name": cand["v"].get("name", ""), "status": "READY", "problems": [], "notes": [],
             "m_text": cells["Manohar"], "j_text": cells["Jagesh"], "a_text": cells["Anuj"],
@@ -1637,21 +1673,45 @@ def make_plan(cand: dict, risk: dict) -> dict:
             if val > 0:
                 plan["notes"].append(f"{code}: risk report {ACT_RISK_COLUMN} is +{row['shortfall']} (positive) -> counted as 0")
     tol = Decimal(str(ACT_TOLERANCE_PCT)) / 100
-    for code, said in pairs:
-        got = lookup(risk, code, problems)
-        if not got:
-            continue
-        val, row = got
+
+    def fits(said, val):
         amt = shortfall_of(val)
-        diff, allowed = abs(abs(said) - amt), max(Decimal("0.01"), amt * tol)
-        if diff > allowed:
-            problems.append(f"Jagesh says a/c {code} = {fmt_amt(said)} but the risk report {ACT_RISK_COLUMN} is "
-                            f"{fmt_amt(val)} (shortfall {fmt_amt(amt)}, difference {fmt_amt(diff)})")
+        return abs(abs(said) - amt) <= max(Decimal("0.01"), amt * tol), amt
+
+    for code, said in pairs:
+        # The report of the day Jagesh replied comes first (his figure was true that day); today's report is the second chance.
+        looks = []                                         # [(label, (value, row) or None, problems-of-that-lookup)]
+        if risk_prev:
+            pr: list = []
+            looks.append((f"risk report of {risk_prev['date']:%d-%m-%Y}", lookup(risk_prev["data"], code, pr), pr))
+        tp: list = []
+        looks.append(("risk report of today", lookup(risk, code, tp), tp))
+        chosen, seen = None, []
+        for label, got, _pr in looks:
+            if not got:
+                continue
+            val, row = got
+            good, amt = fits(said, val)
+            seen.append(f"{label} {ACT_RISK_COLUMN} {fmt_amt(val)} (shortfall {fmt_amt(amt)})")
+            if good and chosen is None:
+                chosen = (label, val, row, amt)
+        if chosen is None:
+            if seen:
+                problems.append(f"Jagesh says a/c {code} = {fmt_amt(said)} but " + "; ".join(seen)
+                                + f" - difference is more than {ACT_TOLERANCE_PCT}%")
+            else:
+                problems += looks[-1][2] or [f"a/c {code} is not in the risk report"]
+            continue
+        label, val, row, amt = chosen
+        if risk_prev and label != "risk report of today":
+            plan["notes"].append(f"a/c {code}: Jagesh replied on {risk_prev['date']:%d-%m-%Y} - his {fmt_amt(said)} matches the "
+                                 f"{label} ({fmt_amt(val)}) - accepted")
         plan["j_accts"].append((code, said, val, amt))
-        if code in accounts:
+        if code in accounts and accounts[code] != amt:
+            plan["notes"].append(f"a/c {code} is in both replies - Jagesh's checked figure {fmt_amt(amt)} is used")
+        elif code in accounts:
             plan["notes"].append(f"a/c {code} is in both replies - counted once")
-        else:
-            accounts[code] = amt
+        accounts[code] = amt
     plan["total"] = sum(accounts.values(), Decimal(0))
     plan["total_str"] = fmt_amt(plan["total"])
     plan["remarks"] = build_remarks(plan)
@@ -1928,7 +1988,25 @@ def act_step(client, state: dict, fresh: bool = False) -> int:
     else:
         info("No trading a/c to check - the risk report is not needed")
     risk = read_risk(risk_file, wanted) if wanted else {}
-    plans = [make_plan(c, risk) for c in cands]
+    prev_codes: dict = {}                                 # Jagesh replied earlier than today: that day's report too
+    if ACT_PREV_DAY_CHECK:
+        for c in cands:
+            jd = c.get("j_date")
+            if jd and jd < date.today():
+                prev_codes.setdefault(jd, set()).update(code for code, _ in parse_jagesh(c["cells"]["Jagesh"])[0])
+    prev_risk: dict = {}
+    for jd, codes in prev_codes.items():
+        if not codes:
+            continue
+        found = risk_file_for(jd, ACT_PREV_LOOKBACK_DAYS)
+        if found:
+            pf, pd_ = found
+            info(f"Jagesh replied on {jd:%d-%m-%Y}: also reading {pf.name} for {len(codes)} account(s)")
+            prev_risk[jd] = {"date": pd_, "data": read_risk(pf, codes), "name": pf.name}
+        else:
+            warn(f"Jagesh replied on {jd:%d-%m-%Y} but no RISK_REPORT of that day was found - his amounts are checked "
+                 "against today's report only")
+    plans = [make_plan(c, risk, prev_risk.get(c.get("j_date"))) for c in cands]
     problems = [f"{p['name']} ({p['emp']}): {x}" for p in plans for x in p["problems"]]
     for p in plans:
         (fail if p["status"] == "BLOCKED" else ok)(
