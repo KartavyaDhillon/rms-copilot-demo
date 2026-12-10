@@ -1937,8 +1937,16 @@ def password_protect_excel_force(input_file):
         Password=password
     )
 
-    wb.Close(False)
-    excel.Quit()
+    # The protected file is already saved above. If Excel has already gone away
+    # (0x800AC472 - closed/killed by another job) closing it must not stop the run.
+    try:
+        wb.Close(False)
+    except Exception as _e:
+        print(f"⚠️ Excel close ignored (file already saved): {_e}")
+    try:
+        excel.Quit()
+    except Exception as _e:
+        print(f"⚠️ Excel quit ignored (file already saved): {_e}")
 
     print(f"🔐 PASSWORD APPLIED → {os.path.basename(dated_file)}")
     print(f"🔑 Password: {password}")
@@ -2559,8 +2567,15 @@ def _las_narration_tentative_email(df_main_raw):
         excel.Visible = False
         wb = excel.Workbooks.Open(input_file, False, False)
         wb.SaveAs(dated_file, FileFormat=51, Password=password)
-        wb.Close(False)
-        excel.Quit()
+        # File is already saved; if Excel has gone away (0x800AC472) do not stop the run.
+        try:
+            wb.Close(False)
+        except Exception as _e:
+            print(f"⚠️ Excel close ignored (file already saved): {_e}")
+        try:
+            excel.Quit()
+        except Exception as _e:
+            print(f"⚠️ Excel quit ignored (file already saved): {_e}")
         print(f"🔐 PASSWORD APPLIED → {os.path.basename(dated_file)}")
         print(f"🔑 Password: {password}")
         return dated_file
