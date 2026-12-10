@@ -18,6 +18,10 @@ set "LOGDIR=%~dp0logs"
 if not exist "%LOGDIR%" mkdir "%LOGDIR%" 2>nul
 for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd"') do set "TODAY=%%i"
 set "LOG=%LOGDIR%\server_%TODAY%.log"
+REM Full terminal output (requests, errors, tracebacks) when running hidden via the auto-start task.
+set "OUT=%LOGDIR%\server_output_%TODAY%.txt"
+REM keep 14 days of output files
+forfiles /p "%LOGDIR%" /m server_output_*.txt /d -14 /c "cmd /c del @path" >nul 2>&1
 
 REM ---- already running? (exit code 5 = something is listening on the port) ----
 powershell -NoProfile -Command "if (Get-NetTCPConnection -LocalPort %PORT% -State Listen -ErrorAction SilentlyContinue) { exit 5 } else { exit 0 }"
@@ -44,12 +48,20 @@ if defined HAS_CERT (
   echo Dashboard: https://localhost:8000  [HTTPS - self-signed cert found in certs\]
   echo First visit from each browser: click through the one-time "not trusted" warning.
   echo To go back to plain HTTP, delete the certs folder and restart this.
-  uvicorn api:app --host 0.0.0.0 --port %PORT% --ssl-keyfile certs\key.pem --ssl-certfile certs\cert.pem
+  if /i "%MODE%"=="auto" (
+    uvicorn api:app --host 0.0.0.0 --port %PORT% --ssl-keyfile certs\key.pem --ssl-certfile certs\cert.pem >>"%OUT%" 2>&1
+  ) else (
+    uvicorn api:app --host 0.0.0.0 --port %PORT% --ssl-keyfile certs\key.pem --ssl-certfile certs\cert.pem
+  )
 ) else (
   echo Dashboard: http://localhost:8000  [PLAIN HTTP - not encrypted]
   echo To switch to HTTPS ^(recommended if others access this over the LAN^),
   echo run:  python generate_ssl_cert.py    then start this again.
-  uvicorn api:app --host 0.0.0.0 --port %PORT%
+  if /i "%MODE%"=="auto" (
+    uvicorn api:app --host 0.0.0.0 --port %PORT% >>"%OUT%" 2>&1
+  ) else (
+    uvicorn api:app --host 0.0.0.0 --port %PORT%
+  )
 )
 set "RC=%errorlevel%"
 echo [%date% %time%] SERVER STOPPED  exit code=%RC%  ^(0 = normal stop / Ctrl+C, anything else = crashed^)>>"%LOG%"
