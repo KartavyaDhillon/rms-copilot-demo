@@ -1,17 +1,18 @@
 # Installs a Windows Task Scheduler task that keeps the RMS Co-pilot server running.
 #
-#   * Starts the server when the user LOGS ON (after a restart, crash-reboot, power cut).
-#   * Re-checks every 5 minutes. If the server is already running it does nothing
+#   * Starts the server AT SYSTEM STARTUP - no one needs to log in (no RDP needed).
+#   * Re-checks every 2 minutes. If the server is already running it does nothing
 #     (START_SERVER.bat refuses to start a second copy); if it crashed, it starts again.
-#   * Runs in the logged-on user's session, so the server window is visible as before.
+#   * Runs hidden in the background as the user you give (needs that user's Windows
+#     password once; Windows stores it for the task).
 #
 # Run ONCE on the server, in PowerShell opened as Administrator:
 #     cd D:\CONSOLE\rms-copilot
-#     .\INSTALL_AUTOSTART.ps1            # install / update
-#     .\INSTALL_AUTOSTART.ps1 -Remove    # uninstall
+#     powershell -ExecutionPolicy Bypass -File .\INSTALL_AUTOSTART.ps1
+#     powershell -ExecutionPolicy Bypass -File .\INSTALL_AUTOSTART.ps1 -Remove
 #
-# NOTE: the server only comes back after a reboot if someone logs in. To make Windows
-# log in by itself, enable auto-logon (netplwiz) for the server user - your IT decision.
+# Because it runs hidden there is no server window. Use RESTART_SERVER.bat to restart
+# after copying new Python files, and logs\server_<date>.log to see start/stop times.
 
 param([switch]$Remove)
 
@@ -20,6 +21,7 @@ $Here     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Bat      = Join-Path $Here "START_SERVER.bat"
 
 if ($Remove) {
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Write-Host "Removed task '$TaskName'."
     exit 0
@@ -27,20 +29,23 @@ if ($Remove) {
 
 if (-not (Test-Path $Bat)) { throw "START_SERVER.bat not found next to this script ($Bat)" }
 
-$User    = "$env:USERDOMAIN\$env:USERNAME"
+$User = "$env:USERDOMAIN\$env:USERNAME"
+$Cred = Get-Credential -UserName $User -Message "Windows password for the account that runs the console server"
+$Pwd  = $Cred.GetNetworkCredential().Password
+
 $Action  = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$Bat`" auto" -WorkingDirectory $Here
-$Trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
-# repeat every 5 minutes, forever (watchdog)
-$Rep     = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)).Repetition
-$Trigger.Repetition = $Rep
+$Trigger = New-ScheduledTaskTrigger -AtStartup
+$Trigger.Delay = "PT1M"      # give the network a minute after boot
+# repeat every 2 minutes, forever (watchdog)
+$Trigger.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 2)).Repetition
 $Settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
             -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-$Principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
 
 Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings `
-    -Principal $Principal -Force | Out-Null
+    -User $Cred.UserName -Password $Pwd -RunLevel Limited -Force | Out-Null
 
-Write-Host "Installed task '$TaskName' for $User."
-Write-Host "  Starts at logon, checks every 5 min, never starts a second copy."
+Write-Host "Installed task '$TaskName' (runs as $($Cred.UserName), at startup, hidden)."
+Write-Host "  Checks every 2 min, never starts a second copy."
 Write-Host "  Logs: $Here\logs\server_<date>.log"
-Write-Host "Test: close the server window, wait up to 5 minutes - it should come back."
+Write-Host "Starting it now..."
+Start-ScheduledTask -TaskName $TaskName
