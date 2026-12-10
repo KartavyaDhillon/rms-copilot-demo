@@ -7,6 +7,6 @@ echo Stopping server...
 powershell -NoProfile -Command "Stop-ScheduledTask -TaskName 'RMS Copilot Server' -ErrorAction SilentlyContinue; Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='uvicorn.exe'\" | Where-Object { $_.CommandLine -match 'api:app' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
 timeout /t 5 /nobreak >nul
 echo Starting server...
-powershell -NoProfile -Command "Start-ScheduledTask -TaskName 'RMS Copilot Server'"
+powershell -NoProfile -Command "Enable-ScheduledTask -TaskName 'RMS Copilot Server' | Out-Null; Start-ScheduledTask -TaskName 'RMS Copilot Server'"
 echo Done. Check logs\server_^<date^>.log in a few seconds.
 pause
