@@ -162,9 +162,12 @@ REMINDER_CC = list(CC)
 
 # --- Fixed values (captured from your own browser - they are NOT secrets) ----------------------
 BASE_URL = "https://mastertrust.darwinbox.in"
-DEVICE_FINGERPRINT = "1iks17d"     # ThumbmarkJS value the login page computes in the browser
+# Captured 11-12-2026 from the server's own Edge login, which gets NO OTP. The old value (1iks17d, Chrome 154) now
+# makes Darwinbox ask for an OTP. If OTP ever comes back: log in once in the browser, copy "UserLogin[fingerprint]"
+# from the login request and the browser's User-Agent here.
+DEVICE_FINGERPRINT = "177d9w3"     # ThumbmarkJS value the login page computes in the browser
 DEVICE_USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                     "(KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36")
+                     "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0")
 EXPECTED_EXCLUDE = ["canvas", "locales", "audio", "plugins"]   # fingerprint recipe at capture time
 LANDING_PAGE = "dashboard"
 REMEMBER_ME = True
