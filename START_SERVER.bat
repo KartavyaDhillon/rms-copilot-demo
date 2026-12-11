@@ -35,6 +35,9 @@ if "%errorlevel%"=="5" (
 )
 
 call .venv\Scripts\activate.bat 2>nul || echo (no venv, using system python)
+REM Printed text (emoji in log lines) must not crash when the output goes to a file instead of a console window.
+REM Only the print/stdout encoding - NOT PYTHONUTF8, which would also change how scripts open files.
+set "PYTHONIOENCODING=utf-8"
 echo [%date% %time%] SERVER START  mode=%MODE% user=%USERNAME% host=%COMPUTERNAME%>>"%LOG%"
 echo Starting RMS Co-pilot  [AUTO-RELOAD OFF]
 echo The server does NOT restart on file changes - this keeps live runs (downloads,
