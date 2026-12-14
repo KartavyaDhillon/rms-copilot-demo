@@ -349,11 +349,30 @@ def fetch_once(manual: bool = False) -> dict:
         _LOCK.release()
 
 
+def scheduled_when() -> str:
+    """When the morning fetch REALLY runs = the enabled schedule(s) of the scheduler process 'COMMON FILES FTP FETCH',
+    read live (so changing the time in Schedules changes this text at once). '' when there is none / unreadable."""
+    try:
+        from core.scheduler import store, rules
+        parts = []
+        for s in store.list_schedules("enabled"):
+            if s.get("process_key") != "common_files_ftp_fetch":
+                continue
+            d = rules.describe(s)
+            if d.get("trigger") and d["trigger"] != "—":
+                t = d["trigger"][0].lower() + d["trigger"][1:]
+                parts.append(f"{t} ({d.get('days', '')})" if d.get("days") else t)
+        return " + ".join(parts)
+    except Exception:
+        return ""
+
+
 def status() -> dict:
     s = dict(_STATE)
     s["configured"], s["enabled"] = configured(), enabled()
     a, b = window()
     s["window"] = f"{a:%H:%M}-{b:%H:%M}"
+    s["when"] = scheduled_when()          # e.g. "at 6:40 AM (Mon–Fri)" - from the live schedule, not from .env
     s["names"] = names_today()
     return s
 

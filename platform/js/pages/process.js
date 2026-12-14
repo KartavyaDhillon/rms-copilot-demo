@@ -727,7 +727,10 @@
         const bar = (x.status === "downloading" && x.pct != null)
           ? '<div style="height:8px;margin:4px 0 6px;border-radius:5px;background:rgba(127,127,127,.25);overflow:hidden"><div style="height:100%;width:' + x.pct + '%;background:#4f9dff;transition:width .8s"></div></div>' : "";
         return esc(n) + ": " + esc(x.detail || "") + " (" + esc(x.at || "") + ")" + bar; }).join("<br>");
-      return (f.enabled ? "Automatic fetch from the FTP runs every morning " + esc(f.window || "") + " and skips a file you already uploaded. " : "Automatic fetch is switched off. ") +
+      // f.when = the live schedule of "COMMON FILES FTP FETCH" (changes as soon as the time is changed in Schedules);
+      // f.window (.env 07:30-08:15) is only the old built-in loop and is shown when there is no schedule.
+      const when = f.when ? "runs " + esc(f.when) : (f.window ? "runs every morning " + esc(f.window) : "has no schedule set (add one in Schedules)");
+      return (f.enabled ? "Automatic fetch from the FTP " + when + " and skips a file you already uploaded. " : "Automatic fetch is switched off. ") +
         (f.running ? "<b>Fetching now…</b> " : "") + (f.message ? esc(f.message) + ". " : "") + (per ? "<br>" + per : "");
     };
     const rows = (st.items || []).map((i) =>

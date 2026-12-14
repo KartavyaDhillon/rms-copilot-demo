@@ -1917,7 +1917,27 @@ def password_protect_excel_force(input_file):
     base, ext = os.path.splitext(input_file)
     dated_file = f"{base}_{today}{ext}"
 
-    
+    # 1st choice: pure-Python password (msoffcrypto-tool). It needs NO Excel, so it also works when the console runs
+    # as a hidden background task (no desktop) or Excel is not licensed / not available. Same result: the dated copy
+    # opens only with the password. Excel (below) is only the fallback when msoffcrypto-tool is not installed.
+    try:
+        import msoffcrypto
+        _tmp = dated_file + ".tmp"
+        with open(input_file, "rb") as _src, open(_tmp, "wb") as _dst:
+            msoffcrypto.OfficeFile(_src).encrypt(password, _dst)
+        os.replace(_tmp, dated_file)
+        print(f"🔐 PASSWORD APPLIED → {os.path.basename(dated_file)}")
+        print(f"🔑 Password: {password}")
+        return dated_file
+    except ImportError:
+        print("ℹ️ msoffcrypto-tool not installed - using Excel for the password")
+    except Exception as _e:
+        print(f"⚠️ msoffcrypto failed ({type(_e).__name__}: {_e}) - trying Excel")
+        try:
+            os.remove(dated_file + ".tmp")
+        except OSError:
+            pass
+
     # 🔴 Force NEW Excel instance
     excel = win32.DispatchEx("Excel.Application")
     excel.DisplayAlerts = False
@@ -2562,6 +2582,24 @@ def _las_narration_tentative_email(df_main_raw):
         input_file = os.path.abspath(input_file)
         base, ext = os.path.splitext(input_file)
         dated_file = f"{base}_{_today}{ext}"
+        # 1st choice: pure-Python password (no Excel needed); Excel below is the fallback only.
+        try:
+            import msoffcrypto
+            _tmp = dated_file + ".tmp"
+            with open(input_file, "rb") as _src, open(_tmp, "wb") as _dst:
+                msoffcrypto.OfficeFile(_src).encrypt(password, _dst)
+            os.replace(_tmp, dated_file)
+            print(f"🔐 PASSWORD APPLIED → {os.path.basename(dated_file)}")
+            print(f"🔑 Password: {password}")
+            return dated_file
+        except ImportError:
+            print("ℹ️ msoffcrypto-tool not installed - using Excel for the password")
+        except Exception as _e:
+            print(f"⚠️ msoffcrypto failed ({type(_e).__name__}: {_e}) - trying Excel")
+            try:
+                os.remove(dated_file + ".tmp")
+            except OSError:
+                pass
         excel = _nt_win32.DispatchEx("Excel.Application")
         excel.DisplayAlerts = False
         excel.Visible = False
