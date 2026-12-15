@@ -64,6 +64,7 @@ GROUPS = [
     ("ncdex_end", "NCDEX end file", "NCDEX"),
     ("ncdex_peak", "NCDEX peaks 01-08", "NCDEX"),
     ("epi", "EPI", ""),
+    ("extra", "Extra files", ""),           # added on screen (Portal Downloads > Add to the 76 FILES DOWNLOADER); empty = hidden
 ]
 GROUP_KEYS = [g[0] for g in GROUPS]
 GROUP_LABEL = {g[0]: g[1] for g in GROUPS}
@@ -207,6 +208,12 @@ def plan(d: dt.date, member: Optional[str] = None, mcx_user: Optional[str] = Non
                     "src": "ncdexweb"})
     # EPI (1)
     out.append({"group": "epi", "sub": "", "name": "EPI.xlsx", "src": "epi"})
+    # extra files added on screen (none = nothing changes)
+    try:
+        from core import files70_extra
+        out.extend(files70_extra.plan_items(d, m))
+    except Exception:
+        pass
     return out
 
 
@@ -250,6 +257,8 @@ def status(d: Optional[dt.date] = None) -> dict:
     found_all = total_all = 0
     items = plan(d)
     for key, label, sub in GROUPS:
+        if key == "extra" and not any(it["group"] == "extra" for it in items):
+            continue                           # no extra files added: no card group
         files = []
         absent = 0
         for it in items:
@@ -973,6 +982,8 @@ def run(d: dt.date, groups: Optional[List[str]] = None, log: Callable[[str], Non
     base.mkdir(parents=True, exist_ok=True)
     ctx = _Ctx(log, cancelled)
     items = plan(d)
+    if not any(it["group"] == "extra" for it in items):
+        groups = [g for g in groups if g != "extra"]
     log(f"76 FILES DOWNLOADER - trade date {d:%d-%m-%Y} ({d:%A}) -> {base}")
     log(f"groups: {', '.join(GROUP_LABEL[g] for g in groups)}")
     res = {"date": dstr(d), "groups": {}, "errors": {}, "missing": []}
@@ -999,6 +1010,9 @@ def run(d: dt.date, groups: Optional[List[str]] = None, log: Callable[[str], Non
                 fetch_ncdex_peaks(todo, base, d, ctx)
             elif g == "epi":
                 fetch_epi(base, d, ctx)
+            elif g == "extra":
+                from core import files70_extra
+                files70_extra.fetch(todo, base, ctx)
         except Exception as e:
             res["errors"][g] = f"{type(e).__name__}: {e}"
             log(f"[{GROUP_LABEL[g]}] FAILED - {type(e).__name__}: {e}")

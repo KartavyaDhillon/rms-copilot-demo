@@ -369,9 +369,57 @@ def portal_list(request: Request):
         return {"jobs": [_portal_view(j, schedules) for j in sorted(pj.load_jobs(), key=lambda x: x["name"].lower())],
                 "tokens": [{"token": t, "example": e} for t, e in pj.TOKEN_HELP],
                 "defaults": {"signature": pj.DEFAULT_SIGNATURE, "body": pj.DEFAULT_BODY},
-                "needs_password": not _who(request)[1]}
+                "needs_password": not _who(request)[1],
+                "files76": _files76_list()}
     out, e = _safe(go)
     return e or out
+
+
+def _files76_list() -> list:
+    """Extra files added to the 76 FILES DOWNLOADER (with today's resolved name)."""
+    try:
+        from core import files70, files70_extra
+        d = files70.default_date()
+        by_id = {it["extra_id"]: it for it in files70_extra.plan_items(d, files70._member())}
+        return [{**e, "resolved": (by_id.get(e["id"]) or {}).get("remote", ""), "date": files70.dstr(d)} for e in files70_extra.load()]
+    except Exception:
+        return []
+
+
+@router.post("/portal/files76")
+async def portal_files76_add(request: Request):
+    """Add the file in the form to the 76 FILES DOWNLOADER (not a process). The run from the next day on fetches it too."""
+    body = await _json(request)
+    who, err = _gate(request, body)
+    if err:
+        return err
+    from core import files70_extra
+
+    def go():
+        try:
+            ent = files70_extra.save(body)
+        except ValueError as ex:
+            raise service.ValidationFailed([m.strip() for m in str(ex).split(";") if m.strip()])
+        store.audit(who, "files76.add", {"id": None, "name": ent["name"]}, after=ent)
+        return ent
+    out, e = _safe(go)
+    return e or {"ok": True, "file": out}
+
+
+@router.delete("/portal/files76/{eid}")
+async def portal_files76_remove(eid: str, request: Request):
+    body = await _json(request)
+    who, err = _gate(request, body)
+    if err:
+        return err
+    from core import files70_extra
+
+    def go():
+        ent = files70_extra.delete(eid)
+        store.audit(who, "files76.remove", {"id": None, "name": ent["name"]}, before=ent)
+        return True
+    out, e = _safe(go)
+    return e or {"ok": True}
 
 
 @router.post("/portal/preview")

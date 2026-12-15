@@ -1102,6 +1102,8 @@
       $("#scBody").innerHTML = hero + '<div class="pd-grid">' + jobs.map(card).join("") + "</div>";
     }
     const b = $("#scBody");
+    const f76 = pdF76Html();
+    if (f76) { const w = document.createElement("div"); w.className = "card"; w.style.marginTop = "14px"; w.innerHTML = f76; b.appendChild(w); pdF76Bind(w); }
     ["pdNew", "pdNew2"].forEach((id) => { const e = b.querySelector("#" + id); if (e) e.onclick = () => pdOpen(null); });
     b.querySelectorAll(".pd-card [data-a]").forEach((x) => {
       x.onclick = () => {
@@ -1168,7 +1170,7 @@
       '<div class="pd-row" style="grid-template-columns:1fr">' + pdIn("description", "Note", { opt: true, ph: "What is this file for?" }) + "</div></div>" +
 
       /* 2 — when */
-      '<div class="pd-sec"><div class="pd-sh"><span class="pd-n">2</span><h3>Which day’s file</h3><small>the date that goes into the file name</small></div>' +
+      '<div class="pd-sec" id="pdSec2"><div class="pd-sh"><span class="pd-n">2</span><h3>Which day’s file</h3><small>the date that goes into the file name</small></div>' +
       '<div class="pd-row"><div class="pd-seg2" id="pdDay"><button data-v="0" class="' + (dayMode === "0" ? "on" : "") + '">Today</button><button data-v="1" class="' + (dayMode === "1" ? "on" : "") +
       '">Previous trading day</button><button data-v="n" class="' + (dayMode === "n" ? "on" : "") + '">Earlier day…</button></div>' +
       '<div id="pdDayN" style="' + (dayMode === "n" ? "" : "display:none;") + 'display:' + (dayMode === "n" ? "flex" : "none") + ';align-items:center;gap:10px;font-size:12.5px;color:var(--text-2)">' +
@@ -1177,7 +1179,7 @@
       '<div class="pd-row c2">' + pdIn("wait_minutes", "Wait for the file", { type: "number", hint: "0 = try once. Otherwise keep checking every minute for up to this many minutes." }) + "<div></div></div></div>" +
 
       /* 3 — after */
-      '<div class="pd-sec"><div class="pd-sh"><span class="pd-n">3</span><h3>After the download</h3><small>everything is backed up automatically</small></div>' +
+      '<div class="pd-sec" id="pdSec3"><div class="pd-sh"><span class="pd-n">3</span><h3>After the download</h3><small>everything is backed up automatically</small></div>' +
       pdSwitch("unzip", "Unzip the file", "For .gz and .zip files — the extracted file is what gets e-mailed / uploaded.") +
       pdSwitch("filter.enabled", "Keep only some rows (filter)", "Off = the full file. On = only the rows that match are saved, e-mailed and uploaded (the full file stays in the backup).") +
       '<div class="pd-sub" id="pdFilt"><div class="pd-row" style="grid-template-columns:1fr"><div><label class="pd-fl">Keep a row when</label>' +
@@ -1200,7 +1202,16 @@
       pdSwitch("email.notify_no_file", "E-mail me when there is no file", "Sends the same subject + “ - NO FILE” saying the portal has no file for that date. The run still ends as success.") + "</div>" +
       pdSwitch("kambala.enabled", "Upload to the Kambala FTP", "Same server and folder as the other Kambala uploads.") +
       '<div class="pd-sub" id="pdKamb"><div class="pd-row" style="grid-template-columns:1fr">' + pdIn("kambala.name", "Name on the FTP", { opt: true, mono: true, ph: "leave empty to keep the file name", hint: "Placeholders work here too." }) + "</div></div>" +
-      "</div></div>" +
+      "</div>" +
+
+      /* 4 — where it goes */
+      '<div class="pd-sec"><div class="pd-sh"><span class="pd-n">4</span><h3>Where should this file go?</h3><small>choose one</small></div>' +
+      '<div class="pd-row" style="grid-template-columns:1fr"><div><div class="pd-seg2" data-seg="target"><button data-v="process" class="' + (d.target !== "files76" ? "on" : "") + '">A Scheduler process</button>' +
+      '<button data-v="files76" class="' + (d.target === "files76" ? "on" : "") + '">Add to the 76 FILES DOWNLOADER</button></div></div></div>' +
+      '<div class="pd-sub" id="pdF76" style="display:none"><div class="pd-hint" style="margin:0 0 8px">Not a process: nothing is scheduled. The file is added to the 76 FILES DOWNLOADER list, so from its next run it also downloads this file into the day folder (<b>&lt;day&gt;\\' + esc(d.segment || "segment") + '\\</b>, unzipped), for the downloader’s trade date. Press <b>Test download</b> first, then <b>Add to 76 FILES DOWNLOADER</b>.</div>' +
+      pdSwitch("optional", "Not published every day", "On = if NSE has no file that day it is not counted as missing and does not trigger retries.") + "</div></div>" +
+      '<div id="pdF76List"></div>' +
+      "</div>" +
 
       /* live preview */
       '<div class="pd-side"><div class="pd-pv"><h4>Live preview</h4>' +
@@ -1226,6 +1237,7 @@
         let v = el.value;
         if (el.type === "number") v = v === "" ? 0 : parseInt(v, 10) || 0;
         pdSet(el.dataset.p, v);
+        if (/^(segment|folder|filename)$/.test(el.dataset.p)) S.pedit.tested = false;
         pdSync(false);
       });
     });
@@ -1233,7 +1245,12 @@
       el.onclick = () => { const p = el.dataset.sw, v = !pdGet(p); pdSet(p, v); el.querySelector(".switch").classList.toggle("on", v); pdSync(true); };
     });
     root.querySelectorAll("[data-seg]").forEach((g) => g.querySelectorAll("button").forEach((b) => {
-      b.onclick = () => { pdSet(g.dataset.seg, b.dataset.v); g.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); pdSync(true); };
+      b.onclick = () => {
+        pdSet(g.dataset.seg, b.dataset.v); g.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+        if (g.dataset.seg === "target" && b.dataset.v === "files76") pdSet("days_back", 1);    // the downloader runs for the previous trading day
+        if (g.dataset.seg === "source") S.pedit.tested = false;
+        pdSync(true);
+      };
     }));
     $("#pdDay").querySelectorAll("button").forEach((b) => {
       b.onclick = () => {
@@ -1276,10 +1293,15 @@
     $("#pdFilt").style.display = d.filter && d.filter.enabled ? "" : "none";
     $("#pdMail").style.display = d.email.enabled ? "" : "none";
     $("#pdKamb").style.display = d.kambala.enabled ? "" : "none";
-    $("#pvFlow").innerHTML = flowChips(d);
-    $("#pvSubjRow").style.display = d.email.enabled ? "" : "none";
+    const f76 = d.target === "files76";
+    $("#pdSec2").style.display = $("#pdSec3").style.display = f76 ? "none" : "";
+    $("#pdF76").style.display = f76 ? "" : "none";
+    $("#pdSave").textContent = f76 ? "Add to 76 FILES DOWNLOADER" : "Save download";
+    $("#pvFlow").innerHTML = f76 ? '<span class="pd-step on">⬇ Download</span><span class="pd-arrow">›</span><span class="pd-step on">🗜 Unzip</span><span class="pd-arrow">›</span><span class="pd-step on">📁 76 FILES day folder</span>' : flowChips(d);
+    $("#pvSubjRow").style.display = !f76 && d.email.enabled ? "" : "none";
+    pdF76List();
     const ok = (g) => { const x = ((S.conns && S.conns.groups) || []).find((q) => q.group === g); return !!x && x.fields.every((f) => f.optional || (f.secret ? f.set : !!f.value)); };
-    const need = ["nse"].concat(d.email.enabled ? ["smtp"] : [], d.kambala.enabled ? ["kambala_ftp"] : []);
+    const need = ["nse"].concat(!f76 && d.email.enabled ? ["smtp"] : [], !f76 && d.kambala.enabled ? ["kambala_ftp"] : []);
     $("#pvConn").innerHTML = need.map((g) => '<span class="badge ' + (ok(g) ? "ok" : "warn") + '">' + esc(CONN_NAME[g] || g) + (ok(g) ? " ✓" : " — not set") + "</span>").join("");
     clearTimeout(pdTimer);
     pdTimer = setTimeout(pdPreview, now ? 0 : 350);
@@ -1310,6 +1332,7 @@
       if (s.done) {
         verdict.className = "pd-verdict " + (s.ok === false ? "err" : s.found ? "ok" : "warn");
         verdict.textContent = (s.ok === false ? "✕ " : s.found ? "✓ " : "ⓘ ") + s.result;
+        if (S.pedit) S.pedit.tested = s.ok !== false && !!s.found;
         break;
       }
     }
@@ -1337,7 +1360,62 @@
     $("#tmGo").onclick = () => pdRunTest($("#tmGo"), $("#tmV"), $("#tmL"), draft);
   }
 
+  /* the files already added to the 76 FILES DOWNLOADER (list under section 4 of the form and on the card page) */
+  function pdF76Html() {
+    const L = (S.portal && S.portal.files76) || [];
+    if (!L.length) return "";
+    return '<div class="pd-hint" style="margin:10px 0 4px"><b>Already in the 76 FILES DOWNLOADER</b> (' + L.length + ")</div>" +
+      L.map((f) => '<div class="pd-row" style="grid-template-columns:1fr auto;align-items:center;margin:2px 0"><div><b>' + esc(f.name) + "</b> <code>" + esc(f.resolved || f.filename) + "</code> <span class=\"card-sub\">" +
+        esc(f.source === "common" ? "Common" : "Member") + " · " + esc(f.segment) + " › " + esc(f.folder) + (f.optional ? " · not every day" : "") + "</span></div>" +
+        '<button class="sch-tool" data-f76rm="' + esc(f.id) + '" title="Stop downloading this file in the 76 FILES DOWNLOADER">✕ Remove</button></div>').join("");
+  }
+  function pdF76Bind(root) {
+    root.querySelectorAll("[data-f76rm]").forEach((b) => {
+      b.onclick = async () => {
+        const f = ((S.portal && S.portal.files76) || []).find((q) => q.id === b.dataset.f76rm);
+        if (!f || !(await confirmBox("Remove from the 76 FILES DOWNLOADER?", "“" + f.name + "” will not be downloaded by the 76 FILES DOWNLOADER any more. Files already downloaded stay in the day folders.", "Remove", true))) return;
+        const pw = await unlock(pdNeedsPw(), "Remove " + f.name);
+        if (pw === null) return;
+        try {
+          await call("DELETE", "/sched/portal/files76/" + encodeURIComponent(f.id), pw ? { _password: pw } : {});
+          S.portal.files76 = S.portal.files76.filter((q) => q.id !== f.id);
+          notice("Removed", "“" + f.name + "” is no longer in the 76 FILES DOWNLOADER.");
+          if (S.pedit) pdF76List(); else renderPortal();
+        } catch (e) { notice("Could not remove", e.message); }
+      };
+    });
+  }
+  function pdF76List() {
+    const el = $("#pdF76List");
+    if (!el) return;
+    el.innerHTML = pdF76Html();
+    pdF76Bind(el);
+  }
+
+  async function pdSaveF76() {
+    const E = S.pedit, btn = $("#pdSave");
+    E.tried = true;
+    if (!E.tested && !(await confirmBox("Not tested yet", "The file was not downloaded successfully with Test download for these settings. Add it to the 76 FILES DOWNLOADER anyway?", "Add anyway", false))) return;
+    const pw = await unlock(pdNeedsPw(), "Add to 76 FILES DOWNLOADER");
+    if (pw === null) return;
+    const d = E.draft, body = { name: d.name, source: d.source, segment: d.segment, folder: d.folder, filename: d.filename, optional: !!d.optional };
+    if (pw) body._password = pw;
+    btn.disabled = true;
+    try {
+      const r = await call("POST", "/sched/portal/files76", body);
+      S.pedit = null; S.loaded.portal = false;
+      await load();
+      notice("Added", "“" + r.file.name + "” is now in the 76 FILES DOWNLOADER — it will be downloaded from its next run.");
+    } catch (e) {
+      btn.disabled = false;
+      const errs = (e.errors && e.errors.length) ? e.errors : [e.message];
+      $("#pvErrs").innerHTML = errs.map((x) => "• " + esc(x)).join("<br>");
+      $("#pvErrs").scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }
+
   async function pdSave() {
+    if (S.pedit && S.pedit.draft.target === "files76") return pdSaveF76();
     const E = S.pedit, btn = $("#pdSave");
     E.tried = true;
     const pw = await unlock(pdNeedsPw(), E.id ? "Save download — " + E.draft.name : "Create download");
