@@ -83,8 +83,11 @@ class Validation(Base):
         from core.scheduler import portal_jobs as pj
         errs, _ = pj.clean_job(good(name="", segment="", folder="", filename="x_{NOPE}.csv"))
         text = " ".join(errs)
-        for word in ("name", "Segment", "folder", "NOPE"):
+        for word in ("name", "Segment", "NOPE"):
             self.assertIn(word, text)
+        errs, job = pj.clean_job(good(folder=""))          # no folder = the file sits directly in the segment
+        self.assertEqual(errs, [])
+        self.assertEqual(job["folder"], "/")
         errs, _ = pj.clean_job(good(email={"enabled": True, "to": ""}))
         self.assertTrue(any("To" in e for e in errs))
         errs, _ = pj.clean_job(good(name="a/b"))

@@ -1162,7 +1162,7 @@
       '<div class="pd-sec"><div class="pd-sh"><span class="pd-n">1</span><h3>What to download</h3><small>from the NSE portal</small></div>' +
       '<div class="pd-row c21">' + pdIn("name", "Name", { ph: "e.g. NCL CO Position File", hint: "Also the name of the process in the Scheduler." }) +
       '<div><label class="pd-fl">Portal</label><div class="pd-seg2" data-seg="source"><button data-v="member" class="' + (d.source === "member" ? "on" : "") + '">Member</button><button data-v="common" class="' + (d.source === "common" ? "on" : "") + '">Common</button></div></div></div>' +
-      '<div class="pd-row c2">' + pdIn("segment", "Segment", { ph: "CO", list: "pdSegs", mono: true }) + pdIn("folder", "Folder", { ph: "Reports", mono: true, hint: "As in the portal tree, e.g. <b>Reports</b>, <b>Letters/Dnld</b>, <b>/Bhavcopy</b>." }) +
+      '<div class="pd-row c2">' + pdIn("segment", "Segment", { ph: "CO", list: "pdSegs", mono: true }) + pdIn("folder", "Folder", { ph: "Reports", mono: true, hint: "As in the portal tree, e.g. <b>Reports</b>, <b>Letters/Dnld</b>, <b>/Bhavcopy</b>. <b>Leave empty</b> if the file is directly inside the segment (no folder)." }) +
       '<datalist id="pdSegs">' + PD_SEGMENTS.map((s) => '<option value="' + s + '">').join("") + "</datalist></div>" +
       '<div class="pd-row" style="grid-template-columns:1fr">' + pdIn("filename", "File name", { ph: "Position_NCL_CO_0_CM_{member}_{YYYYMMDD}_F_0000.csv.gz", mono: true, id: "pdFile",
         hint: "Type the name once and replace the changing parts with placeholders. Click one below to insert it where the cursor is." }) +

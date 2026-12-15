@@ -196,9 +196,9 @@ def clean_job(raw: dict, existing_id: str = "") -> Tuple[List[str], dict]:
     segment = str(r.get("segment") or "").strip().upper()
     if not re.fullmatch(r"[A-Z0-9_]{1,12}", segment):
         errs.append("Segment must be letters / digits, e.g. CO, FO, CM, CD, SLB.")
-    folder = str(r.get("folder") or "").strip().strip("\\")
-    if not folder or re.search(r"[?&#\x00-\x1f]", folder):
-        errs.append("Enter the portal folder, e.g. Reports.")
+    folder = str(r.get("folder") or "").strip().strip("\\") or "/"      # empty = the file sits directly in the segment (root "/")
+    if re.search(r"[?&#\x00-\x1f]", folder):
+        errs.append("The portal folder has characters that cannot be used, e.g. Reports.")
     filename = str(r.get("filename") or "").strip()
     if not filename or re.search(r'[\\/:*?"<>|\x00-\x1f]', filename.replace("{", "").replace("}", "")):
         errs.append("Enter the file name (a pattern with placeholders is fine), e.g. Position_NCL_CO_0_CM_{member}_{YYYYMMDD}_F_0000.csv.gz")
