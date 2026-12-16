@@ -1488,9 +1488,32 @@ def missing_for_backup(card: str, d: dt.date, procs: List[str]) -> List[dict]:
     return out
 
 
-def make_zip(card: str, d: dt.date, procs: Optional[List[str]] = None, io: str = "both", rels: Optional[List[str]] = None) -> str:
-    """Write the zip into a temp file -> its path. io: both | in | out.  rels: only these files."""
-    files = [f for f in backup_files(card, d, procs) if io == "both" or f["io"] == io]
+MAX_RANGE_DAYS = 93
+
+
+def backup_files_range(card: str, d1: dt.date, d2: Optional[dt.date], procs: Optional[List[str]] = None) -> List[dict]:
+    """backup_files for every day from d1 to d2 (a day with nothing is simply absent). rel starts with each day's dd-mm-yyyy folder."""
+    if not d2 or d2 == d1:
+        return backup_files(card, d1, procs)
+    if d2 < d1:
+        d1, d2 = d2, d1
+    if (d2 - d1).days + 1 > MAX_RANGE_DAYS:
+        raise ValueError(f"choose at most {MAX_RANGE_DAYS} days")
+    out: List[dict] = []
+    d = d1
+    while d <= d2:
+        try:
+            out.extend(backup_files(card, d, procs))
+        except Exception:                                        # noqa: BLE001  one unreadable day must not stop the range
+            pass
+        d += dt.timedelta(days=1)
+    return out
+
+
+def make_zip(card: str, d: dt.date, procs: Optional[List[str]] = None, io: str = "both", rels: Optional[List[str]] = None,
+             d2: Optional[dt.date] = None) -> str:
+    """Write the zip into a temp file -> its path. io: both | in | out.  rels: only these files.  d2: a date range d..d2."""
+    files = [f for f in backup_files_range(card, d, d2, procs) if io == "both" or f["io"] == io]
     if rels is not None:
         want = set(rels)
         files = [f for f in files if f["rel"] in want]

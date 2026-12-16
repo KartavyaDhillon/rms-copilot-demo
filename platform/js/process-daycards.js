@@ -302,7 +302,7 @@
   // ───────────────────────── Backup files ─────────────────────────
   function bk(card) {
     var s = S(card);
-    if (!s.bk) s.bk = { date: s.date || (s.data && s.data.iso) || '', procs: {}, io: 'both', mode: 'all', sel: {}, data: null, q: '', init: false };
+    if (!s.bk) s.bk = { date: s.date || (s.data && s.data.iso) || '', to: '', procs: {}, io: 'both', mode: 'all', sel: {}, data: null, q: '', init: false };
     return s.bk;
   }
   window.dcBackup = function (card) {
@@ -310,12 +310,16 @@
     b.date = S(card).date || b.date;
     if (!b.init) { c.procs.forEach(function (p) { b.procs[p.key] = true; }); b.init = true; }
     modal('📦 ' + c.title + ' - backup files',
-      '<div style="font-size:12.5px;color:var(--muted);line-height:1.55;margin-bottom:12px">Pick a date and the processes. The zip holds the files they <b>used</b> (inputs, laid out like the day folder) and/or the file they <b>made</b> (under OUTPUT). ' +
+      '<div style="font-size:12.5px;color:var(--muted);line-height:1.55;margin-bottom:12px">Pick a date (or From - To for a whole month) and the processes. The zip holds the files they <b>used</b> (inputs, laid out like the day folder) and/or the file they <b>made</b> (under OUTPUT). ' +
       'Files that are not there are listed in red.</div>' +
-      '<div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-bottom:10px"><div><div class="dc-lbl">Date</div><input type="date" id="dcBkDate" class="dc-in" value="' + esc(b.date) + '" onchange="dcBkDate(\'' + card + '\',this.value)"></div>' +
+      '<div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-bottom:10px"><div><div class="dc-lbl">From</div><input type="date" id="dcBkDate" class="dc-in" value="' + esc(b.date) + '" onchange="dcBkDate(\'' + card + '\',this.value)"></div>' +
+      '<div><div class="dc-lbl">To (optional)</div><input type="date" id="dcBkTo" class="dc-in" value="' + esc(b.to) + '" onchange="dcBkTo(\'' + card + '\',this.value)"></div>' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap">' + c.procs.map(function (p) {
         return '<label style="display:flex;gap:6px;align-items:center;font-size:12.5px"><input type="checkbox" ' + (b.procs[p.key] ? 'checked' : '') + ' onchange="dcBkProc(\'' + card + '\',\'' + p.key + '\',this.checked)"> ' + esc(p.label) + '</label>';
       }).join('') + '</div></div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center"><span style="font-size:11.5px;color:var(--dim)">Quick range:</span>' +
+        [['one', 'One day'], ['week', 'Last 7 days'], ['this', 'This month'], ['last', 'Last month']].map(function (x) { return '<button class="dc-chip2" onclick="dcBkQuick(\'' + card + '\',\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('') +
+        '<span style="font-size:11px;color:var(--dim)">Up to 93 days. Dates follow your browser format.</span></div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">' +
         [['both', 'Inputs + output'], ['in', 'Inputs only'], ['out', 'Output only']].map(function (x) { return '<button class="dc-chip2' + (b.io === x[0] ? ' on' : '') + '" onclick="dcBkIo(\'' + card + '\',\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('') +
         '<span style="width:14px"></span>' +
@@ -328,10 +332,20 @@
   function chosenProcs(card) { var b = bk(card); return Object.keys(b.procs).filter(function (k) { return b.procs[k]; }); }
   window.dcBkLoad = function (card) {
     var b = bk(card), pr = chosenProcs(card);
-    get('/daycards/files?card=' + card + '&date=' + encodeURIComponent(b.date) + '&procs=' + encodeURIComponent(pr.join(','))).then(function (j) { b.data = j; bkPaint(card); })
+    get('/daycards/files?card=' + card + '&date=' + encodeURIComponent(b.date) + (b.to ? '&to=' + encodeURIComponent(b.to) : '') + '&procs=' + encodeURIComponent(pr.join(','))).then(function (j) { b.data = j; bkPaint(card); })
       .catch(function () { var l = $('dcBkBody'); if (l) l.innerHTML = '<div style="color:var(--red)">Could not read the folders.</div>'; });
   };
-  window.dcBkDate = function (card, v) { var b = bk(card); if (!v) return; b.date = v; b.sel = {}; dcBkLoad(card); };
+  window.dcBkDate = function (card, v) { var b = bk(card); if (!v) return; b.date = v; if (b.to && b.to < v) { b.to = ''; var t = $('dcBkTo'); if (t) t.value = ''; } b.sel = {}; dcBkLoad(card); };
+  window.dcBkTo = function (card, v) { var b = bk(card); b.to = (v && v > b.date) ? v : ''; if (v && v <= b.date) { var t = $('dcBkTo'); if (t) t.value = ''; } b.sel = {}; dcBkLoad(card); };
+  function isoOf(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  window.dcBkQuick = function (card, k) {
+    var b = bk(card), n = new Date(), a, z;
+    if (k === 'one') { a = b.date; z = ''; }
+    else if (k === 'week') { z = new Date(n.getFullYear(), n.getMonth(), n.getDate()); a = new Date(z); a.setDate(a.getDate() - 6); a = isoOf(a); z = isoOf(z); }
+    else if (k === 'this') { a = isoOf(new Date(n.getFullYear(), n.getMonth(), 1)); z = isoOf(n); }
+    else { a = isoOf(new Date(n.getFullYear(), n.getMonth() - 1, 1)); z = isoOf(new Date(n.getFullYear(), n.getMonth(), 0)); }
+    b.date = a; b.to = z; b.sel = {}; b.data = null; dcBackup(card);
+  };
   window.dcBkProc = function (card, k, on) { bk(card).procs[k] = on; bk(card).sel = {}; dcBkLoad(card); };
   window.dcBkIo = function (card, io) { var b = bk(card); b.io = io; dcBackup(card); };
   window.dcBkMode = function (card, m) { var b = bk(card); b.mode = m; dcBackup(card); };
@@ -346,9 +360,9 @@
   function bkPaint(card) {
     var b = bk(card), l = $('dcBkBody'); if (!l || !b.data) return;
     var fs = shown(card), html = '';
-    var miss = (b.data.missing || []).filter(function (m) { return b.io !== 'out'; });
+    var miss = b.data.ranged ? [] : (b.data.missing || []).filter(function (m) { return b.io !== 'out'; });
     if (miss.length) html += '<div class="dc-list" style="border:1px solid rgba(248,113,113,.4);border-radius:10px;padding:8px 12px;margin:0 0 10px"><b style="color:var(--red)">Not there (' + miss.length + '):</b><br>' + miss.slice(0, 30).map(function (m) { return '<span class="m">✗ ' + esc(m.label) + ' <span class="w">[' + esc(m.group) + ']</span></span>'; }).join('<br>') + (miss.length > 30 ? '<br>… and ' + (miss.length - 30) + ' more' : '') + '</div>';
-    if (!fs.length) html += '<div style="color:var(--dim);font-size:13px;padding:8px 0">No files for ' + esc(dmy(b.date)) + ' with this choice.</div>';
+    if (!fs.length) html += '<div style="color:var(--dim);font-size:13px;padding:8px 0">No files for ' + esc(dmy(b.date)) + (b.to ? ' to ' + esc(dmy(b.to)) : '') + ' with this choice.</div>';
     else if (b.mode === 'files') {
       var q = (b.q || '').toLowerCase(), byFolder = {};
       fs.forEach(function (f) {
@@ -381,13 +395,13 @@
   window.dcBkDownload = function (card) {
     var b = bk(card), p = picked(card), m = $('dcBkMsg'), go = $('dcBkGo'), c = cardMeta(card);
     if (!p.length) return;
-    var body = { card: card, date: b.date, procs: chosenProcs(card), io: b.io };
+    var body = { card: card, date: b.date, to: b.to || '', procs: chosenProcs(card), io: b.io };
     if (b.mode === 'files') body.files = p.map(function (f) { return f.rel; });
     if (go) { go.disabled = true; go.innerHTML = '<span class="dc-spin"></span>Making the zip…'; }
     fetch(API + '/daycards/zip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(function (r) { if (!r.ok) throw new Error(r.status === 404 ? 'No files for that choice.' : 'Server answered ' + r.status); return r.blob(); })
       .then(function (blob) {
-        var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = c.title.replace(/ /g, '_') + '_' + dmy(b.date) + '.zip';
+        var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = c.title.replace(/ /g, '_') + '_' + dmy(b.date) + (b.to ? '_to_' + dmy(b.to) : '') + '.zip';
         document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
         if (m) m.innerHTML = '<span style="color:var(--green)">✓ Zip downloaded (' + p.length + ' files).</span>';
       })

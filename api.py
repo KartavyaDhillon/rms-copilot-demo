@@ -430,7 +430,7 @@ def serve_dashboard(embed: int = 0):
                             '<script src="/platform/js/process-physdel.js?v=5"></script>'
                             '<script src="/platform/js/process-liveallocation.js?v=8"></script>'
                             '<script src="/platform/js/process-mcxcash.js?v=5"></script>'
-                            '<script src="/platform/js/process-files70.js?v=6"></script><script src="/platform/js/process-daycards.js?v=12"></script>'
+                            '<script src="/platform/js/process-files70.js?v=6"></script><script src="/platform/js/process-daycards.js?v=13"></script>'
                             '<script src="/platform/js/process-saauto.js?v=2"></script><script src="/platform/js/process-updlimits.js?v=6"></script>'
                             '<script src="/platform/js/process-ms15card.js?v=6"></script><script src="/platform/js/process-mcxcomm.js?v=1"></script><script src="/platform/js/process-ncdexcomm.js?v=1"></script><script src="/platform/js/process-mtfconc.js?v=1"></script><script src="/platform/js/process-mtforder.js?v=1"></script><script src="/platform/js/process-entrisk.js?v=3"></script><script src="/platform/js/process-entdata.js?v=1"></script><script src="/platform/js/process-cncf11.js?v=1"></script><script src="/platform/js/process-payoutchk.js?v=2"></script><script src="/platform/js/process-obligation.js?v=1"></script><script src="/platform/js/process-tpp.js?v=3"></script><script src="/platform/js/process-mst.js?v=1"></script><script src="/platform/js/process-cardlock.js?v=5"></script><script src="/platform/js/process-wanumbers.js?v=1"></script><script src="/platform/js/process-organizer.js?v=1"></script></body>', 1)
         from fastapi.responses import HTMLResponse
@@ -1796,14 +1796,21 @@ async def dc_upload(request: Request, card: str, date: str, name: str):
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
 
 @app.get("/daycards/files")
-def dc_files(card: str, date: str = "", procs: str = ""):
-    """Everything a backup zip of the chosen processes can hold (inputs + outputs) and what is missing."""
+def dc_files(card: str, date: str = "", procs: str = "", to: str = ""):
+    """Everything a backup zip of the chosen processes can hold (inputs + outputs) and what is missing.
+    `to` (optional) makes it a date range date..to (the missing list is for a single day only)."""
     _d = _dc(card)
     d = _d.parse_date(date)
+    d2 = _d.parse_date(to) if to else None
     plist = [x for x in procs.split(",") if x] or None
-    files = _d.backup_files(card, d, plist)
-    return {"date": _d.dstr(d), "files": [{"rel": f["rel"], "size": f["size"], "proc": f["proc"], "io": f["io"], "kind": f["kind"]} for f in files],
-            "missing": _d.missing_for_backup(card, d, plist or _d.CARDS[card]["procs"])}
+    try:
+        files = _d.backup_files_range(card, d, d2, plist)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    ranged = bool(d2 and d2 != d)
+    return {"date": _d.dstr(d), "to": _d.dstr(d2) if ranged else "", "ranged": ranged,
+            "files": [{"rel": f["rel"], "size": f["size"], "proc": f["proc"], "io": f["io"], "kind": f["kind"]} for f in files],
+            "missing": [] if ranged else _d.missing_for_backup(card, d, plist or _d.CARDS[card]["procs"])}
 
 @app.get("/daycards/output")
 def dc_output(card: str, proc: str, name: str, date: str = "", diwali: int = 0):
@@ -1826,12 +1833,16 @@ async def dc_zip(request: Request):
     body = await request.json()
     _d = _dc(str(body.get("card") or ""))
     d = _d.parse_date(body.get("date") or "")
+    d2 = _d.parse_date(body.get("to")) if body.get("to") else None
     try:
         z = _d.make_zip(str(body["card"]), d, [str(x) for x in (body.get("procs") or [])] or None,
-                        str(body.get("io") or "both"), [str(x) for x in body["files"]][:3000] if body.get("files") is not None else None)
+                        str(body.get("io") or "both"), [str(x) for x in body["files"]][:20000] if body.get("files") is not None else None, d2)
     except FileNotFoundError:
         raise HTTPException(404, "no files for that choice")
-    return FileResponse(str(z), filename=f"{_d.CARDS[body['card']]['title'].replace(' ', '_')}_{_d.dstr(d)}.zip", media_type="application/zip")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    tag = _d.dstr(d) if not d2 or d2 == d else f"{_d.dstr(min(d, d2))}_to_{_d.dstr(max(d, d2))}"
+    return FileResponse(str(z), filename=f"{_d.CARDS[body['card']]['title'].replace(' ', '_')}_{tag}.zip", media_type="application/zip")
 
 @app.on_event("startup")
 def _daycards_startup():
