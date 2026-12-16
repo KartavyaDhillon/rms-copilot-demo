@@ -432,7 +432,7 @@ def serve_dashboard(embed: int = 0):
                             '<script src="/platform/js/process-mcxcash.js?v=5"></script>'
                             '<script src="/platform/js/process-files70.js?v=6"></script><script src="/platform/js/process-daycards.js?v=12"></script>'
                             '<script src="/platform/js/process-saauto.js?v=2"></script><script src="/platform/js/process-updlimits.js?v=6"></script>'
-                            '<script src="/platform/js/process-ms15card.js?v=6"></script><script src="/platform/js/process-mcxcomm.js?v=1"></script><script src="/platform/js/process-ncdexcomm.js?v=1"></script><script src="/platform/js/process-mtfconc.js?v=1"></script><script src="/platform/js/process-mtforder.js?v=1"></script><script src="/platform/js/process-entrisk.js?v=2"></script><script src="/platform/js/process-cncf11.js?v=1"></script><script src="/platform/js/process-payoutchk.js?v=2"></script><script src="/platform/js/process-obligation.js?v=1"></script><script src="/platform/js/process-tpp.js?v=3"></script><script src="/platform/js/process-mst.js?v=1"></script><script src="/platform/js/process-cardlock.js?v=5"></script><script src="/platform/js/process-wanumbers.js?v=1"></script><script src="/platform/js/process-organizer.js?v=1"></script></body>', 1)
+                            '<script src="/platform/js/process-ms15card.js?v=6"></script><script src="/platform/js/process-mcxcomm.js?v=1"></script><script src="/platform/js/process-ncdexcomm.js?v=1"></script><script src="/platform/js/process-mtfconc.js?v=1"></script><script src="/platform/js/process-mtforder.js?v=1"></script><script src="/platform/js/process-entrisk.js?v=3"></script><script src="/platform/js/process-entdata.js?v=1"></script><script src="/platform/js/process-cncf11.js?v=1"></script><script src="/platform/js/process-payoutchk.js?v=2"></script><script src="/platform/js/process-obligation.js?v=1"></script><script src="/platform/js/process-tpp.js?v=3"></script><script src="/platform/js/process-mst.js?v=1"></script><script src="/platform/js/process-cardlock.js?v=5"></script><script src="/platform/js/process-wanumbers.js?v=1"></script><script src="/platform/js/process-organizer.js?v=1"></script></body>', 1)
         from fastapi.responses import HTMLResponse
         return HTMLResponse(html, headers=_NO_CACHE)
     except Exception:
@@ -2003,6 +2003,114 @@ async def ul_settings(request: Request):
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
     return {"ok": True, "settings": s}
+
+# ── ENTERPRISE RISK > DATA FILE (daily DATA_FILE_<ddmmyyyy>.csv kept on the server; import + export only; core/er_datafile.py) ──
+def _erdf_dates(a: str, b: str = ""):
+    from core import er_datafile as _df
+    try:
+        d1 = _df.parse_date(a)
+        d2 = _df.parse_date(b) or d1
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not d1:
+        raise HTTPException(400, "pick a date")
+    return d1, d2
+
+
+@app.get("/entrisk-data/status")
+def erdf_status():
+    from core import er_datafile as _df
+    return _df.status()
+
+
+@app.get("/entrisk-data/list")
+def erdf_list(from_date: str = "", to_date: str = ""):
+    from core import er_datafile as _df
+    try:
+        d1, d2 = _df.parse_date(from_date), _df.parse_date(to_date)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "files": [{k: e.get(k) for k in ("date", "date_text", "day", "month", "rows", "bytes", "imported_at", "by", "src_name")}
+                                  for e in _df.entries(d1, d2)]}
+
+
+@app.post("/entrisk-data/upload")
+async def erdf_upload(request: Request, name: str, date: str = "", replace: int = 0):
+    """One DATA FILE (raw body). The date comes from the name (DATA_FILE_ddmmyyyy.csv). A day that is already stored with
+    a DIFFERENT file is replaced only with replace=1 AND the console password in the X-Pw header."""
+    from core import er_datafile as _df
+    from core import short_allocation as _sa
+    try:
+        d = _df.check_name(name, date)
+    except ValueError as e:
+        return JSONResponse({"ok": False, "name": name, "status": "refused", "error": str(e)}, status_code=400)
+    if replace and not _sa.check_password(request.headers.get("x-pw", "")):
+        return JSONResponse({"ok": False, "name": name, "status": "refused", "error": "wrong password"}, status_code=403)
+    tmpd = _df.data_dir() / "tmp"
+    tmpd.mkdir(exist_ok=True)
+    tmp = tmpd / f"up_{os.getpid()}_{int(_time_mod.time() * 1000)}.part"
+    size = 0
+    try:
+        with open(tmp, "wb") as fh:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > 100 * 1024 * 1024:
+                    raise ValueError("file is bigger than 100 MB")
+                fh.write(chunk)
+        return await _ul_rtp(_df.finish_import, tmp, name, d, _ul_who(request), bool(replace))
+    except ValueError as e:
+        tmp.unlink(missing_ok=True)
+        return JSONResponse({"ok": False, "name": name, "status": "refused", "error": str(e)}, status_code=400)
+
+
+@app.get("/entrisk-data/file")
+def erdf_file(date: str):
+    from core import er_datafile as _df
+    d, _ = _erdf_dates(date)
+    try:
+        p = _df.file_path(d)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    return FileResponse(str(p), filename=p.name, media_type="text/csv")
+
+
+@app.get("/entrisk-data/xlsx")
+async def erdf_xlsx(date: str):
+    from core import er_datafile as _df
+    d, _ = _erdf_dates(date)
+    try:
+        p = await _ul_rtp(_df.make_xlsx, d)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    return FileResponse(str(p), filename=p.name)
+
+
+@app.get("/entrisk-data/zip")
+async def erdf_zip(from_date: str, to_date: str = "", fmt: str = "csv"):
+    from core import er_datafile as _df
+    d1, d2 = _erdf_dates(from_date, to_date)
+    try:
+        z = await _ul_rtp(_df.make_zip, d1, d2, fmt)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return FileResponse(str(z), filename=re.sub(r"_\d{6}\.zip$", ".zip", z.name), media_type="application/zip")
+
+
+@app.post("/entrisk-data/delete")
+async def erdf_delete(request: Request):
+    from core import er_datafile as _df
+    from core import short_allocation as _sa
+    body = await request.json()
+    if not _sa.check_password(str(body.get("password") or "")):
+        return JSONResponse({"ok": False, "error": "wrong password"}, status_code=403)
+    d, _ = _erdf_dates(str(body.get("date") or ""))
+    try:
+        return _df.delete_day(d, _ul_who(request))
+    except KeyError as e:
+        return JSONResponse({"ok": False, "error": str(e.args[0])}, status_code=404)
+
 
 @app.on_event("startup")
 def _warm_status_caches():

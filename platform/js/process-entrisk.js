@@ -156,11 +156,12 @@
         tb('⬇ MTF CONCENTRATION file', "entFetch('conc')", 'Takes today\'s FULLFILE_CONCENTRATION from the MTF CONCENTRATION card (copied - the original stays).') +
         tb('🔍 Screener (any stock)', 'entSub(entScreener)', 'Type a company symbol - its screener.in data is made as a file and e-mailed to rms_del@mastertrust.co.in. Only when you ask.') +
       '</div>' +
-      '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:0 0 8px">' +
+      '<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:0 0 8px">' +
         tb('🔑 Credentials', 'entCreds()', 'Mail sender, mailbox, screener.in login, file passwords.') +
         tb('✉️ Email To / CC', 'entEmail()', 'Who gets the daily report and the screener file.') +
         tb('⬆️ Upload files', 'entSub(entUpload)', 'Put a file in by hand if a mail or MTF CONCENTRATION is late.') +
         tb('📦 Backup files', 'entSub(entBackup)', 'Pick a date or a range and download the backed-up files as one zip.') +
+        tb('🗃️ Data file', 'entSub(entDataOpen)', 'The daily DATA_FILE csv kept on the server: import it (one a day, many, or a whole folder) and export any day or range. Not used by the report.') +
         tb('🗂️ Logs', 'entLogs()', 'The full log of every run.') +
       '</div>' +
       '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 14px">' +
