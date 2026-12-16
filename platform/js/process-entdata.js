@@ -10,7 +10,21 @@
   var API = (typeof window.API !== 'undefined' && window.API) ? window.API : '';
   var TITLE = 'ENTERPRISE RISK REPORT';
   var BASE = '/entrisk-data';
-  var NAME_RX = /^DATA_FILE_(\d{2})(\d{2})(\d{4}).*\.csv$/i;
+  var NAME_RX = /^DATA[_\- ]?FILE[_\- ]*(?:(\d{2})[-_.]?(\d{2})[-_.]?(\d{4})|(\d{4})[-_.](\d{2})[-_.]\d{2})(?!\d).*\.csv$/i;
+  var NAME_RX2 = /^DATA[_\- ]?FILE[_\- ]*(?:(\d{2})[-_.]?(\d{2})[-_.]?(\d{4})|(\d{4})[-_.](\d{2})[-_.](\d{2}))(?!\d)/i;
+  function dateOf(name) {                       // -> 'yyyy-mm-dd' or ''
+    var m = NAME_RX2.exec(name); if (!m || !/\.csv$/i.test(name)) return '';
+    var y, mo, d;
+    if (m[1]) { d = +m[1]; mo = +m[2]; y = +m[3]; } else { y = +m[4]; mo = +m[5]; d = +m[6]; }
+    var t = new Date(y, mo - 1, d); if (isNaN(t) || t.getMonth() !== mo - 1 || t.getDate() !== d) return '';
+    return y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+  function dateOrder() {                        // the order your browser shows in the date boxes, e.g. "MM/DD/YYYY"
+    try {
+      return new Intl.DateTimeFormat(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(2026, 11, 25))
+        .map(function (p) { return p.type === 'month' ? 'MM' : p.type === 'day' ? 'DD' : p.type === 'year' ? 'YYYY' : p.value; }).join('');
+    } catch (e) { return 'MM/DD/YYYY'; }
+  }
   var S = { st: null, list: [], staged: [], busy: false, month: '', from: '', to: '', fmt: 'csv' };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[<>&"']/g, function (c) { return { '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -73,7 +87,7 @@
     S.staged = []; S.busy = false; S.from = S.from || iso(30); S.to = S.to || iso(0);
     modal(TITLE + ' - data file',
       '<div class="edf-sub">The daily <span style="font-family:var(--mono)">DATA_FILE_ddmmyyyy.csv</span> (every listed company) is kept here on the server, one file per day. ' +
-        'Import it every day, or import several days / a whole folder when some were missed. Anything stored can be exported again.</div>' +
+        'Import it every day, or import several days / a whole folder when some were missed. The date is read from the file name in <b>DDMMYYYY</b> form (DATA_FILE_15122026.csv = 15-12-2026). Anything stored can be exported again.</div>' +
       '<div id="edfKpis"></div>' +
       '<div class="edf-box"><h4>⬆ Import data file</h4>' +
         '<div class="edf-sub">Daily: choose the one file. Missed days: choose several files, or <b>Import folder</b> - the folder and all its sub-folders are scanned and only <span style="font-family:var(--mono)">DATA_FILE_*.csv</span> files are taken. ' +
@@ -92,6 +106,7 @@
         '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">' +
           '<button class="ent-chip" onclick="edfQuick(0)">Today</button><button class="ent-chip" onclick="edfQuick(7)">Last 7 days</button>' +
           '<button class="ent-chip" onclick="edfQuick(30)">Last 30 days</button><button class="ent-chip" onclick="edfQuick(90)">Last 90 days</button><button class="ent-chip" onclick="edfQuick(-1)">Everything</button></div>' +
+        '<div class="edf-sub" style="margin:-4px 0 8px">Date boxes follow your browser: <b>' + dateOrder() + '</b>. The file names use <b>DDMMYYYY</b> (15 December 2026 = 15122026).</div>' +
         '<div id="edfRangeInfo" class="edf-sub"></div>' +
         '<button class="sa-save" id="edfZip" data-no-busy="1" style="width:100%" onclick="edfZip()">⬇ Download zip</button></div>' +
       '<div class="edf-box"><h4>Stored files</h4><div style="display:flex;gap:10px;align-items:center;margin:6px 0 8px"><span class="ent-lbl" style="margin:0">Month</span>' +
@@ -181,17 +196,15 @@
   }
 
   function stage(files, folder) {
-    var ok = {}, ignored = 0, dups = 0;
+    var ok = {}, ignored = 0, dups = 0, seen = [];
     files.forEach(function (f) {
-      var m = NAME_RX.exec(f.name);
-      if (!m) { ignored++; return; }
-      var key = m[3] + '-' + m[2] + '-' + m[1], d = new Date(+m[3], +m[2] - 1, +m[1]);
-      if (isNaN(d) || d.getMonth() !== +m[2] - 1) { ignored++; return; }
+      var key = dateOf(f.name);
+      if (!key) { ignored++; if (seen.length < 3) seen.push(f.name); return; }
       if (ok[key]) { dups++; if ((f.lastModified || 0) <= (ok[key].file.lastModified || 0)) return; }   // same day twice: keep the newest copy
       ok[key] = { date: key, file: f, path: f.webkitRelativePath || f.name };
     });
     S.staged = Object.keys(ok).sort().map(function (k) { return ok[k]; });
-    S.stagedInfo = { ignored: ignored, dups: dups, total: files.length, folder: !!folder };
+    S.stagedInfo = { ignored: ignored, dups: dups, total: files.length, folder: !!folder, seen: seen };
     S.results = null;
     paintStage();
   }
@@ -202,7 +215,9 @@
     var el = $('edfStage'); if (!el) return;
     var st = S.staged, info = S.stagedInfo || {};
     if (!st.length && !S.results) {
-      el.innerHTML = info.total ? '<div class="ent-msg" style="color:var(--amber);margin-top:10px">No DATA_FILE_ddmmyyyy.csv file found among the ' + info.total + ' file(s) chosen.</div>' : '';
+      el.innerHTML = info.total ? '<div class="ent-msg" style="color:var(--amber);margin-top:10px">No data file found among the ' + info.total + ' file(s) chosen. The file name must contain the date as <b>DDMMYYYY</b> (day, month, year), e.g. <span style="font-family:var(--mono)">DATA_FILE_15122026.csv</span> = 15-12-2026. ' +
+        'Also accepted: <span style="font-family:var(--mono)">DATA_FILE_15-12-2026.csv</span>, <span style="font-family:var(--mono)">DATA_FILE_2026-12-15.csv</span>.' +
+        ((info.seen || []).length ? '<br>Names seen: <span style="font-family:var(--mono)">' + esc(info.seen.join(', ')) + (info.ignored > info.seen.length ? ' …' : '') + '</span>' : '') + '</div>' : '';
       return;
     }
     if (S.results) { paintResults(el); return; }

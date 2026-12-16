@@ -30,7 +30,7 @@ FOLDER = "DATA FILE"
 EXPECTED = ["Sr.No.", "Company Name", "NSE Symbol", "ISIN No", "BSE Group", "BSE Code", "Latest Market Cap",
             "BSE_Avg Volume('000)_BSE", "BSE_Avg Value_BSE", "NSE_Avg Volume ('000)_NSE", "NSE_Avg Value_NSE", "BSE_Date",
             "BSE_Close", "NSE_Date", "NSE_Close", "Grand Total", "Grand Total_Demat", "SC_Price to BV", "CONS_SC_1"]
-NAME_RX = re.compile(r"DATA_FILE_(\d{2})(\d{2})(\d{4})", re.I)
+NAME_RX = re.compile(r"DATA[_\- ]?FILE[_\- ]*(?:(\d{2})[-_.]?(\d{2})[-_.]?(\d{4})|(\d{4})[-_.](\d{2})[-_.](\d{2}))(?!\d)", re.I)
 _LOCK = threading.RLock()
 
 
@@ -117,7 +117,9 @@ def date_in_name(name: str) -> Optional[dt.date]:
     if not m:
         return None
     try:
-        return dt.date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        if m.group(1):
+            return dt.date(int(m.group(3)), int(m.group(2)), int(m.group(1)))        # ddmmyyyy / dd-mm-yyyy
+        return dt.date(int(m.group(4)), int(m.group(5)), int(m.group(6)))            # yyyy-mm-dd
     except ValueError:
         return None
 
@@ -127,7 +129,7 @@ def check_name(name: str, date_hint: str = "") -> dt.date:
     """The trade date of a file to import (from its name, else `date_hint`). ValueError says what is wrong."""
     d = date_in_name(name) or parse_date(date_hint)
     if not d:
-        raise ValueError(f"{os.path.basename(name or 'file')}: no date in the name (expected DATA_FILE_ddmmyyyy.csv)")
+        raise ValueError(f"{os.path.basename(name or 'file')}: no date in the name (expected DATA_FILE_ddmmyyyy.csv, for example DATA_FILE_15122026.csv)")
     if d > dt.date.today() or d < dt.date(2000, 1, 1):
         raise ValueError(f"{os.path.basename(name)}: the date {d:%d-%m-%Y} is not a valid trade date")
     return d
