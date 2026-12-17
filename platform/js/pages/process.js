@@ -747,7 +747,7 @@
       '<button class="btn sm ' + (on ? "primary" : "ghost") + '" data-pctab="' + id + '" style="font-weight:700">' + label + "</button>";
     const close = RMS.modal("Upload Common Files",
       '<div style="display:flex;gap:8px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--line,#2a3342)">' +
-      tabBtn("up", "⬆️ Upload", true) + tabBtn("other", "🗂️ Other files", false) + tabBtn("get", "📦 Get files", false) + "</div>" +
+      tabBtn("up", "⬆️ Upload", true) + tabBtn("other", "🗂️ Other files", false) + tabBtn("get", "📦 Backup", false) + "</div>" +
       '<div id="pcTabUp">' +
       '<div class="card-sub" style="margin-bottom:10px">Only <b>today\'s</b> HOLDING and RISK_REPORT files are accepted, named exactly as below. Anything else is rejected. An existing file of the same name is replaced.</div>' +
       '<table class="htable"><tbody>' + rows + "</tbody></table>" +
