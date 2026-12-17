@@ -82,6 +82,7 @@ FTP_FILES = {
     "BSEF_POS":    ("/TRADING/CTCL_FILES/KORP_LIVE/KAMB/POSI",  "BSEF_POSITION_KAMB_{d}.txt",  "NFO",  True),
     "FO_POS":      ("/TRADING/CTCL_FILES/KORP_LIVE/KAMB/POSI",  "fo_position_kambala_{d}.txt", "NFO",  True),
     "CASH_POS":    ("/TRADING/CTCL_FILES/KORP_LIVE/KAMB/POSI",  "KAMB_CASH_POS_NRML_{d}.txt",  "NFO",  True),
+    "BSE_CASH_POS": ("/TRADING/CTCL_FILES/KORP_LIVE/KAMB/POSI", "KAMB_BSE_CASH_POS_NRML_{d}.txt", "NFO", False),   # optional: the run never stops for it
     "MCX_POS":     ("/TRADING/CTCL_FILES/KORP_LIVE/KAMB/POSI",  "MCX_POSITION_56720_{d}.csv",  "KAMB", True),
 }
 
@@ -1700,8 +1701,11 @@ def _run(procs):
             elif proc == "NFO BFO MTFS":
                 park_leftovers(wd[proc], proc, stamp)
                 copy_to(posbook, wd[proc], "PositionBook.xlsx")
-                for k in ("FO_POS", "BSEF_POS", "CASH_POS"):
-                    copy_to(ftp_files[k], wd[proc])
+                for k in ("FO_POS", "BSEF_POS", "CASH_POS", "BSE_CASH_POS"):
+                    if ftp_files.get(k):                      # BSE_CASH_POS is optional (the script says so in the e-mail when it is missing)
+                        copy_to(ftp_files[k], wd[proc])
+                    elif k == "BSE_CASH_POS":
+                        log("   • KAMB_BSE_CASH_POS_NRML file is not on the FTP today - the BSE cash check will say so in the e-mail")
                 copy_to(risk, wd[proc], f"RISK_REPORT_{dmy(today)}.csv")
             else:
                 park_leftovers(wd[proc], proc, stamp)

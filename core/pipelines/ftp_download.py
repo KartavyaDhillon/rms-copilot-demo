@@ -92,6 +92,7 @@ def run_ftp_download():
             f"BSEF_POSITION_KAMB_{today}.txt",
             f"fo_position_kambala_{today}.txt",
             f"KAMB_CASH_POS_NRML_{today}.txt",
+            f"KAMB_BSE_CASH_POS_NRML_{today}.txt",
             f"MCX_POSITION_56720_{today}.csv",
         ],
         "/TRADING/CTCL_FILES/KORP_LIVE/O319/POSI": [
@@ -195,7 +196,7 @@ def run_ftp_download():
         elif fl.startswith("mf_noren_holding_"):
             shutil.copy2(src, T1_FINAL)
 
-        elif fl.startswith(("bsef_position_kamb_", "fo_position_kambala_", "kamb_cash_pos_nrml_")):
+        elif fl.startswith(("bsef_position_kamb_", "fo_position_kambala_", "kamb_cash_pos_nrml_", "kamb_bse_cash_pos_nrml_")):
             shutil.copy2(src, POSITIONBOOK)
             shutil.move(src, os.path.join(POSI_KAMB, f))
 

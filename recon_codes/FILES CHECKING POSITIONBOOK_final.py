@@ -642,6 +642,234 @@ wb.save(cash_output)
 print(f"✅ MTF comparison done → {os.path.basename(cash_output)}")
 
 
+# ================== BSE CASH FILE COMPARISON (PositionBook Exch = BSE  vs  KAMB_BSE_CASH_POS_NRML_<date>.txt) ==================
+# The BSE file has a SECURITY CODE (e.g. 544937), the PositionBook has the SYMBOL (e.g. NSE). The code -> symbol list comes
+# from the BSE VaR zip (downloaded with requests; if today's is not there the earlier days / the last saved one are used).
+# NOTHING in this block can stop the run: every problem becomes a line in the e-mail (bse_notes).
+bse_notes = []
+bse_output = None
+bse_txt = None
+try:
+    import io
+    import zipfile
+    import requests
+
+    for f in files:
+        base = os.path.basename(f).strip().lower()
+        if base.startswith("kamb_bse_cash_pos_nrml_") and base.endswith(".txt"):
+            bse_txt = f
+            break
+
+    df1_bse = df_pb[df_pb['Exch'].astype(str).str.strip().str.upper() == 'BSE'][['ClientID', 'Symbol', 'NetQty']].copy()
+    print(f"BSE: {len(df1_bse)} PositionBook row(s) with Exch = BSE; BSE cash file: "
+          f"{os.path.basename(bse_txt) if bse_txt else 'not found'}")
+
+    # ---- BSE VaR zip: security code -> symbol ----
+    BSE_VAR_DIR = os.path.join(folder_path, "BSE_VAR_CACHE")          # a sub-folder: the end-of-run clean-up only removes files
+    BSE_VAR_HEADERS = {
+        "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+        "accept-language": "en-US,en;q=0.9",
+        "priority": "u=0, i",
+        "referer": "https://www.bseindia.com/markets/equity/eqreports/margin",
+        "sec-ch-ua": '"Microsoft Edge";v="159", "Not/A)Brand";v="8", "Chromium";v="159"',
+        "sec-ch-ua-mobile": "?0", "sec-ch-ua-platform": '"Windows"',
+        "sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "sec-fetch-site": "same-origin", "sec-fetch-user": "?1",
+        "upgrade-insecure-requests": "1",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0",
+    }
+
+    def bse_table_from_zip(content, d):
+        """code -> symbol. The zip holds the day's .xls and sometimes the next day's, with different column names."""
+        with zipfile.ZipFile(io.BytesIO(content)) as z:
+            names = sorted((n for n in z.namelist() if n.lower().endswith((".xls", ".xlsx"))),
+                           key=lambda n: (f"var{d:%d%m%y}" not in n.lower(), n))
+            for n in names:
+                dfv = pd.read_excel(io.BytesIO(z.read(n)), dtype=str)
+                low = {str(c).strip().lower(): c for c in dfv.columns}
+                code_c = next((low[k] for k in ("security_code", "scrip_code", "security code") if k in low), None)
+                name_c = next((low[k] for k in ("securityname", "scripname", "security name") if k in low), None)
+                if code_c is None or name_c is None:
+                    continue
+                tab = {}
+                for c, s_ in zip(dfv[code_c], dfv[name_c]):
+                    c, s_ = re.sub(r"\.0$", "", str(c).strip()), str(s_).strip()
+                    if c and c.lower() != "nan" and s_ and s_.lower() != "nan":
+                        tab.setdefault(c, s_)
+                if tab:
+                    return tab
+        return None
+
+    def get_bse_symbol_table():
+        """-> (table or None, text about the file used / the problem)."""
+        os.makedirs(BSE_VAR_DIR, exist_ok=True)
+        today_d = datetime.now().date()
+        problems = []
+        for i in range(8):                                             # today, then the earlier days
+            d = today_d - timedelta(days=i)
+            if d.weekday() >= 5:
+                continue
+            url = f"https://www.bseindia.com/BSEDATA/margins/VAR{d:%d%m%y}.zip"
+            try:
+                r = requests.get(url, headers=BSE_VAR_HEADERS, timeout=90)
+            except Exception as ex:
+                problems.append(f"{d:%d-%m-%Y}: {type(ex).__name__}")
+                print(f"   BSE VaR {d:%d-%m-%Y}: no answer ({ex})")
+                continue
+            print(f"   BSE VaR {d:%d-%m-%Y}: HTTP {r.status_code}, {len(r.content):,} bytes")
+            if r.status_code == 200 and r.content[:2] == b"PK":
+                try:
+                    tab = bse_table_from_zip(r.content, d)
+                except Exception as ex:
+                    tab = None
+                    problems.append(f"{d:%d-%m-%Y}: unreadable ({ex})")
+                if tab:
+                    with open(os.path.join(BSE_VAR_DIR, f"VAR{d:%d%m%y}.zip"), "wb") as fz:
+                        fz.write(r.content)
+                    for old in sorted(os.listdir(BSE_VAR_DIR), reverse=True)[10:]:      # keep the last ~10 saved zips
+                        try:
+                            os.remove(os.path.join(BSE_VAR_DIR, old))
+                        except Exception:
+                            pass
+                    return tab, (None if i == 0 else f"BSE VaR file of {d:%d-%m-%Y} was used for the symbols "
+                                                     f"(the file of {today_d:%d-%m-%Y} was not available)")
+        # nothing could be downloaded: the newest zip saved on an earlier day
+        saved = sorted((x for x in os.listdir(BSE_VAR_DIR) if re.match(r"VAR\d{6}\.zip$", x, re.I)),
+                       key=lambda x: datetime.strptime(x[3:9], "%d%m%y"), reverse=True)
+        for x in saved:
+            dd = datetime.strptime(x[3:9], "%d%m%y").date()
+            try:
+                with open(os.path.join(BSE_VAR_DIR, x), "rb") as fz:
+                    tab = bse_table_from_zip(fz.read(), dd)
+                if tab:
+                    return tab, f"BSE VaR file could not be downloaded - the saved file of {dd:%d-%m-%Y} was used for the symbols"
+            except Exception:
+                continue
+        return None, "no VaR file"
+
+    if df1_bse.empty:
+        bse_notes.append("No BSE CODES were found in PositionBook, so no data of BSE is in this e-mail.")
+        print("BSE: no BSE rows in the PositionBook - nothing to compare")
+    elif not bse_txt:
+        bse_notes.append("BSE cash check was NOT done: the file KAMB_BSE_CASH_POS_NRML_<date>.txt was not found "
+                         "(PositionBook has BSE rows).")
+        print("BSE: cash file not found - not compared")
+    else:
+        # file: first line is a title, then  ClientID, BSE, SecurityCode, NetQty, ...
+        try:
+            tx = pd.read_csv(bse_txt, header=None, dtype=str, skiprows=1)
+            tx = tx.iloc[:, [0, 2, 3]]
+        except (pd.errors.EmptyDataError, IndexError):
+            tx = pd.DataFrame(columns=[0, 2, 3])
+        tx.columns = ['ClientID', 'SecurityCode', 'NetQty']
+        tx['SecurityCode'] = tx['SecurityCode'].astype(str).str.strip().str.replace(r"\.0$", "", regex=True)
+
+        table, var_note = get_bse_symbol_table()
+        if table is None:
+            bse_notes.append("BSE cash check was NOT done: no BSE VaR file could be downloaded and no earlier file is saved, "
+                             "so the BSE security codes could not be matched with symbols (No symbol / no VaR file found).")
+            print("BSE: no VaR file - not compared")
+        else:
+            if var_note:
+                bse_notes.append(var_note + ".")
+            tx['Symbol'] = tx['SecurityCode'].map(table)
+            nomap = sorted(set(tx.loc[tx['Symbol'].isna(), 'SecurityCode']))
+            if nomap:
+                bse_notes.append("No symbol found in the BSE VaR file for security code(s): " + ", ".join(nomap)
+                                 + " (these were compared by the code itself).")
+                tx['Symbol'] = tx['Symbol'].fillna(tx['SecurityCode'])
+            df2_bse_cash = tx[['ClientID', 'Symbol', 'NetQty']].copy()
+
+            df1_b = df1_bse.fillna(0).copy()
+            df2_b = df2_bse_cash.fillna(0)
+            for col in ['ClientID', 'Symbol']:
+                df1_b[col] = df1_b[col].astype(str).str.strip().str.lower().apply(lambda x: re.sub(r'[^a-z0-9]', '', x))
+                df2_b[col] = df2_b[col].astype(str).str.strip().str.lower().apply(lambda x: re.sub(r'[^a-z0-9]', '', x))
+            df1_b['NetQty'] = pd.to_numeric(df1_b['NetQty'], errors='coerce').fillna(0)
+            df2_b['NetQty'] = pd.to_numeric(df2_b['NetQty'], errors='coerce').fillna(0)
+            df1_b = df1_b.reset_index(drop=True)
+            df2_b = df2_b.reset_index(drop=True)
+
+            def rows_equal_bse(r1, r2):
+                return is_equal_str(r1['Symbol'], r2['Symbol']) and float(r1['NetQty']) == float(r2['NetQty'])
+
+            header_display_b = "PositionBook"
+            noheader_display_b = clean_name(bse_txt)
+            mismatch_rows_bse = []
+            for client in set(df1_b['ClientID']).union(df2_b['ClientID']):
+                grp1 = df1_b[df1_b['ClientID'] == client]
+                grp2 = df2_b[df2_b['ClientID'] == client]
+                used = set()
+                for i1, r1 in grp1.iterrows():
+                    for i2, r2 in grp2.iterrows():
+                        if i2 in used:
+                            continue
+                        if rows_equal_bse(r1, r2):
+                            used.add(i2)
+                            break
+                for i1, r1 in grp1.iterrows():
+                    if any(rows_equal_bse(r1, grp2.loc[i]) for i in used if i in grp2.index):
+                        continue
+                    matched = False
+                    for i2, r2 in grp2.iterrows():
+                        if i2 in used:
+                            continue
+                        diffs = []
+                        if not is_equal_str(r1['Symbol'], r2['Symbol']):
+                            diffs.append(f"Symbol: {header_display_b}={r1['Symbol']} | {noheader_display_b}={r2['Symbol']}")
+                        if float(r1['NetQty']) != float(r2['NetQty']):
+                            diffs.append(f"NetQty: {header_display_b}={r1['NetQty']} | {noheader_display_b}={r2['NetQty']}")
+                        if diffs:
+                            mismatch_rows_bse.append({
+                                'Headerfile_Row(file1)': i1 + 2, 'Withoutheaderfile_Row(file2)': i2 + 2,
+                                'ClientID': client, 'Mismatch': 'Values differ', 'Differences': "; ".join(diffs)})
+                            used.add(i2)
+                            matched = True
+                            break
+                    if not matched:
+                        mismatch_rows_bse.append({
+                            'Headerfile_Row(file1)': i1 + 2, 'Withoutheaderfile_Row(file2)': '',
+                            'ClientID': client, 'Mismatch': f"Record not exist in {noheader_display_b} File", 'Differences': ''})
+                for i2, r2 in grp2.iterrows():
+                    if i2 not in used:
+                        mismatch_rows_bse.append({
+                            'Headerfile_Row(file1)': '', 'Withoutheaderfile_Row(file2)': i2 + 2,
+                            'ClientID': client, 'Mismatch': f"Record not exist in {header_display_b} File", 'Differences': ''})
+
+            bse_output = os.path.join(folder_path, f"Mismatched_BSE_CASH_KAMBALA_{today_str}.xlsx")
+            df_out_bse = pd.DataFrame(mismatch_rows_bse)
+            df_out_bse.rename(columns={
+                'Headerfile_Row(file1)': f"Mismatched Row in {header_display_b}",
+                'Withoutheaderfile_Row(file2)': f"Mismatched Row in {noheader_display_b} File"}, inplace=True)
+            if not df_out_bse.empty:
+                df_out_bse["Identification by Auto"] = "Virtual ID"
+                if risk_file:
+                    try:
+                        df_rk = pd.read_csv(risk_file, dtype=str) if risk_file.endswith('.csv') else pd.read_excel(risk_file, dtype=str)
+                        df_rk.columns = df_rk.columns.str.strip().str.upper()
+                        if "ACCOUNTID" in df_rk.columns:
+                            rk_ids = set(df_rk["ACCOUNTID"].astype(str).str.strip().str.lower())
+                            df_out_bse["Identification by Auto"] = df_out_bse["ClientID"].astype(str).str.strip().str.lower().apply(
+                                lambda cid: "Exists in Risk Report" if cid in rk_ids else "Virtual ID")
+                    except Exception as ex:
+                        print(f"⚠ BSE: Risk Report not used for the Identification column ({ex})")
+                print("⚠️ BSE CASH mismatches found")
+            else:
+                df_out_bse = pd.DataFrame([{"Message": "No mismatch found"}])
+                print("✅ No BSE CASH mismatch found!")
+            df_out_bse.to_excel(bse_output, index=False)
+            wb = load_workbook(bse_output); ws = wb.active
+            for col in ws.columns:
+                ml = max(len(str(c.value)) if c.value else 0 for c in col)
+                ws.column_dimensions[col[0].column_letter].width = ml + 5
+            wb.save(bse_output)
+            print(f"✅ BSE comparison done → {os.path.basename(bse_output)}")
+except Exception as _bse_err:                                  # never stops the run - the e-mail says what happened
+    bse_output = None
+    bse_notes.append(f"BSE cash check could not be completed ({type(_bse_err).__name__}: {_bse_err}).")
+    print(f"⚠ BSE cash check failed: {_bse_err}")
+
+
+
 
 
 
@@ -687,12 +915,13 @@ password = "$Kartavya25*"
 to_emails = ["kaushik.jana@mastertrust.co.in"]      # FILES CHECK POSITIONBOOK
 cc_emails = ["rms_del@mastertrust.co.in","rms_chd@mastertrust.co.in"]
 
+bse_note_text = ("\n" + "\n".join("Note: " + n for n in bse_notes) + "\n") if bse_notes else ""
 subject = f"Reconciliation of Positions - NFO, BFO, MTFS"
 body = f"""\
 Hi Team,
 
 Please find attached the mismatched files for {date_from_file}.
-
+{bse_note_text}
 Regards,
 Kartavya Dhillon
 Master Capital Services Ltd
@@ -707,7 +936,7 @@ msg['Subject'] = subject
 msg.set_content(body)
 
 # Attach the three mismatch files
-attachments = [file_out_nfo, file_out_bfo, cash_output]
+attachments = [file_out_nfo, file_out_bfo, cash_output] + ([bse_output] if bse_output else [])
 
 for f in attachments:
     if os.path.exists(f):
@@ -736,9 +965,9 @@ except Exception as e:
 # ============================================================
 
 files_to_backup = [
-    fo_txt, bsef_txt, cash_txt,
+    fo_txt, bsef_txt, cash_txt, bse_txt,
     position_book_path,
-    file_out_nfo, file_out_bfo, cash_output,
+    file_out_nfo, file_out_bfo, cash_output, bse_output,
     risk_file, ms_file
 ]
 
