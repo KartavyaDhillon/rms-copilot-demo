@@ -1193,6 +1193,9 @@ Master Capital Services Ltd<br>
             risk_src = risk_files[0]
             shutil.copy2(risk_src, os.path.join(MARGIN_TOP10_FOLDER, os.path.basename(risk_src)))
             shutil.copy2(OUTPUT_FILE, os.path.join(MARGIN_TOP10_FOLDER, "FULL_FILE_CTCL_VS_NMASS_01.xlsx"))
+            # MTF risk report: copy only (stays in the CTCL folder for runs 2-5) - used for the Top10 MTF Ledger file
+            if MTF_FILE and os.path.exists(MTF_FILE):
+                shutil.copy2(MTF_FILE, os.path.join(MARGIN_TOP10_FOLDER, os.path.basename(MTF_FILE)))
             print("✅ Files moved to MARGIN TOP10 folder")
         except Exception as e:
             print(f"❌ File move failed: {e}"); raise

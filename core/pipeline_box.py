@@ -91,6 +91,7 @@ PIPELINES = {
                             "Top20 V2": ["CTCL_TOP20_V2_TO", "CTCL_TOP20_CC"],
                             "Top20 V1": ["CTCL_TOP20_V1_TO", "CTCL_TOP20_CC"],
                             "Top10 DELH+CDR+MT": ["CTCL_TOP10_TO", "CTCL_TOP10_CC"],
+                            "Top10 MTF Ledger": ["CTCL_TOP10MTF_TO", "CTCL_TOP10MTF_CC"],
                             "Payout Check": ["PAYOUT_CHECK_TO", "PAYOUT_CHECK_CC"],
                             "Cash Risk Codes": ["CTCL_SHORTFALL_EMAIL_TO", "CTCL_SHORTFALL_EMAIL_CC"]},
              "cred": {"SMTP sender (email account)": {"user_key": "CTCL_SENDER_EMAIL",

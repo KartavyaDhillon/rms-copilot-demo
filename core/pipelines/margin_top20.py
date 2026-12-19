@@ -167,6 +167,28 @@ def _run_margin_top20_impl():
     top10 = df[df["Zone"].isin(["ZODELH", "ZOCDR", "ZOMT"])]
     file4 = save_excel(top10.head(10)[final_cols], "Top10 Derivative Utilization(DELH+CDR+MT).xlsx")
 
+    # 5th file (Run 1 only): Top 10 most negative MTFLedger of ZODELH + ZOCDR + ZOMT, from MTF_RISK_REPORT
+    file5 = None
+    mtf_files = glob.glob(os.path.join(FOLDER_PATH, "MTF_RISK_REPORT_*.csv"))
+    if mtf_files:
+        try:
+            mtf = pd.read_csv(mtf_files[0], low_memory=False)
+            mtf.columns = mtf.columns.str.strip()
+            mtf["ACCOUNTID"] = mtf["ACCOUNTID"].astype(str)
+            # TRADING_SOFTWARE_TYPE comes from the RISK_REPORT (same as the other Top files)
+            soft = df[["ACCOUNTID", "TRADING_SOFTWARE_TYPE"]].drop_duplicates("ACCOUNTID")
+            mtf = mtf.merge(soft, on="ACCOUNTID", how="left")
+            mtf["MTFLedger"] = pd.to_numeric(mtf["MTFLedger"], errors="coerce")
+            mtf = mtf[mtf["Zone"].isin(["ZODELH", "ZOCDR", "ZOMT"]) & (mtf["MTFLedger"] < 0)]
+            mtf = mtf.sort_values("MTFLedger", ascending=True)
+            mtf_cols = ["Zone", "Region", "Branch", "SubBranch", "TRADING_SOFTWARE_TYPE", "ACCOUNTID",
+                        "MTFLedger", "MTFPositionValue", "MTFPostionVarBlock"]
+            file5 = save_excel(mtf.head(10)[mtf_cols], "Top10 MTF Ledger(DELH+CDR+MT).xlsx")
+        except Exception as e:
+            print(f"⚠️ Top10 MTF Ledger file not made: {e}")
+    else:
+        print("ℹ️ MTF_RISK_REPORT not found - Top10 MTF Ledger file skipped")
+
     def send_email(to_list, cc_list, subject, body, attachment):
         while True:
             try:
@@ -213,6 +235,16 @@ Best regards,<br><b>Kartavya Dhillon</b><br>Master Capital Services Ltd<br>📞 
                                 "Top 10 margin utilization in the derivative segment (Delhi, CDR and MT zones together)"), file4)
     else:
         print(f"\nℹ️ {os.path.basename(file4)} made but NOT mailed - no To address set (CTCL vs NMASS > Email > Top10 DELH+CDR+MT)")
+    # Top10 MTF Ledger: own To / CC (CTCL vs NMASS > Email > "Top10 MTF Ledger"); mailed only when a To address is set
+    if file5:
+        to5 = _emails("CTCL_TOP10MTF_TO")
+        if to5:
+            print(f"\n📤 Sending email for {os.path.basename(file5)}...")
+            send_email(to5, _emails("CTCL_TOP10MTF_CC"), "Top 10 MTF Ledger Debit (DELH + CDR + MT)",
+                       body.replace("Top 20 margin utilization in the derivative segment",
+                                    "Top 10 MTF ledger debit (Delhi, CDR and MT zones together)"), file5)
+        else:
+            print(f"\nℹ️ {os.path.basename(file5)} made but NOT mailed - no To address set (CTCL vs NMASS > Email > Top10 MTF Ledger)")
     print("\n🎯 ALL EMAILS SENT SUCCESSFULLY")
 
     def backup_and_cleanup_top20(folder_path):
@@ -226,7 +258,9 @@ Best regards,<br><b>Kartavya Dhillon</b><br>Master Capital Services Ltd<br>📞 
         risk_files2 = glob.glob(os.path.join(folder_path, "RISK_REPORT_*.csv"))
         ctcl_file2 = os.path.join(folder_path, "FULL_FILE_CTCL_VS_NMASS_01.xlsx")
         top20_files = (glob.glob(os.path.join(folder_path, "Top20 Derivative Utilization*.xlsx"))
-                       + glob.glob(os.path.join(folder_path, "Top10 Derivative Utilization*.xlsx")))
+                       + glob.glob(os.path.join(folder_path, "Top10 Derivative Utilization*.xlsx"))
+                       + glob.glob(os.path.join(folder_path, "Top10 MTF Ledger*.xlsx")))
+        mtf_copy = glob.glob(os.path.join(folder_path, "MTF_RISK_REPORT_*.csv"))   # working copy only: removed, not backed up
         files_to_backup = []
         # the RISK_REPORT is a COMMON FILES file: it is never put into this backup (COMMON FILES keeps its own),
         # only the working copy is removed below
@@ -245,7 +279,7 @@ Best regards,<br><b>Kartavya Dhillon</b><br>Master Capital Services Ltd<br>📞 
                     print(f"❌ Backup failed: {file} → {e}")
             print(f"✅ Backup completed → {date_folder}")
         print("\n🧹 Starting CLEANUP...")
-        for file in files_to_backup + risk_files2:
+        for file in files_to_backup + risk_files2 + mtf_copy:
             try:
                 if os.path.exists(file):
                     os.remove(file); print(f"🗑 Deleted: {os.path.basename(file)}")
