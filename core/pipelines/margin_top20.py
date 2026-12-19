@@ -2,7 +2,7 @@
 margin_top20.py — Top 20 Margin Utilisation (wrapped as a function)
 ====================================================================
 Document 7, wrapped in run_margin_top20(). Reads RISK_REPORT + the CTCL file
-from MARGIN_TOP20_FOLDER, builds the 3 Top20 files (CDR+MT, V2, V1), password-
+from MARGIN_TOP20_FOLDER, builds the 3 Top20 files (CDR+MT, V2, V1) plus the Top10 (DELH+CDR+MT), password-
 protects them, emails each, then backs up + cleans the folder.
 
 ONLY changes from the original:
@@ -148,7 +148,8 @@ def _run_margin_top20_impl():
             for i, col in enumerate(dfx.columns):
                 max_len = max(dfx[col].astype(str).map(len).max(), len(col)) + 2
                 worksheet.set_column(i, i, max_len)
-        apply_excel_password(path, "master123")
+        # password of the Top20 emails: Process Center > CTCL vs NMASS > Credentials > "Top20 Excel password"
+        apply_excel_password(path, os.getenv("CTCL_TOP20_XLSX_PASSWORD", "").strip() or "master123")
         print(f"✅ Saved (Password Protected): {file_name}")
         return path
 
@@ -162,6 +163,9 @@ def _run_margin_top20_impl():
                 ~zodelh["ACCOUNTID"].str.upper().str.startswith("SN") &
                 (zodelh["ACCOUNTID"] != "6RBB01")]
     file3 = save_excel(v1.head(20)[final_cols], "Top20 Derivative Utilization(V1).xlsx")
+    # 4th file (Run 1 only, same logic): top 10 of ZODELH + ZOCDR + ZOMT together, ranked by MARGIN
+    top10 = df[df["Zone"].isin(["ZODELH", "ZOCDR", "ZOMT"])]
+    file4 = save_excel(top10.head(10)[final_cols], "Top10 Derivative Utilization(DELH+CDR+MT).xlsx")
 
     def send_email(to_list, cc_list, subject, body, attachment):
         while True:
@@ -199,6 +203,16 @@ Best regards,<br><b>Kartavya Dhillon</b><br>Master Capital Services Ltd<br>📞 
     for config in email_configs:
         print(f"\n📤 Sending email for {os.path.basename(config['file'])}...")
         send_email(config["to"], config["cc"], subject, body, config["file"])
+    # Top10 (DELH+CDR+MT): own To / CC from the console (CTCL vs NMASS > Email > "Top10 DELH+CDR+MT"); file is always made,
+    # the mail goes only when a To address is set
+    to10 = _emails("CTCL_TOP10_TO")
+    if to10:
+        print(f"\n📤 Sending email for {os.path.basename(file4)}...")
+        send_email(to10, _emails("CTCL_TOP10_CC"), "Top 10 Margin Utilisation (DELH + CDR + MT)",
+                   body.replace("Top 20 margin utilization in the derivative segment",
+                                "Top 10 margin utilization in the derivative segment (Delhi, CDR and MT zones together)"), file4)
+    else:
+        print(f"\nℹ️ {os.path.basename(file4)} made but NOT mailed - no To address set (CTCL vs NMASS > Email > Top10 DELH+CDR+MT)")
     print("\n🎯 ALL EMAILS SENT SUCCESSFULLY")
 
     def backup_and_cleanup_top20(folder_path):
@@ -211,7 +225,8 @@ Best regards,<br><b>Kartavya Dhillon</b><br>Master Capital Services Ltd<br>📞 
         os.makedirs(date_folder, exist_ok=True)
         risk_files2 = glob.glob(os.path.join(folder_path, "RISK_REPORT_*.csv"))
         ctcl_file2 = os.path.join(folder_path, "FULL_FILE_CTCL_VS_NMASS_01.xlsx")
-        top20_files = glob.glob(os.path.join(folder_path, "Top20 Derivative Utilization*.xlsx"))
+        top20_files = (glob.glob(os.path.join(folder_path, "Top20 Derivative Utilization*.xlsx"))
+                       + glob.glob(os.path.join(folder_path, "Top10 Derivative Utilization*.xlsx")))
         files_to_backup = []
         # the RISK_REPORT is a COMMON FILES file: it is never put into this backup (COMMON FILES keeps its own),
         # only the working copy is removed below

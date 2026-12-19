@@ -770,7 +770,7 @@ try:
             print("BSE: no VaR file - not compared")
         else:
             if var_note:
-                bse_notes.append(var_note + ".")
+                print(f"BSE: {var_note}")                       # only in the run log - not in the e-mail
             tx['Symbol'] = tx['SecurityCode'].map(table)
             nomap = sorted(set(tx.loc[tx['Symbol'].isna(), 'SecurityCode']))
             if nomap:
@@ -916,7 +916,7 @@ to_emails = ["kaushik.jana@mastertrust.co.in"]      # FILES CHECK POSITIONBOOK
 cc_emails = ["rms_del@mastertrust.co.in","rms_chd@mastertrust.co.in"]
 
 bse_note_text = ("\n" + "\n".join("Note: " + n for n in bse_notes) + "\n") if bse_notes else ""
-subject = f"Reconciliation of Positions - NFO, BFO, MTFS"
+subject = f"Reconciliation of Positions - NFO, BFO, MTFS, BSE"
 body = f"""\
 Hi Team,
 

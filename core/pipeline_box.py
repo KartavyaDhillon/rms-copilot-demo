@@ -90,6 +90,7 @@ PIPELINES = {
                             "Top20 CDR+MT": ["CTCL_TOP20_CDRMT_TO", "CTCL_TOP20_CC"],
                             "Top20 V2": ["CTCL_TOP20_V2_TO", "CTCL_TOP20_CC"],
                             "Top20 V1": ["CTCL_TOP20_V1_TO", "CTCL_TOP20_CC"],
+                            "Top10 DELH+CDR+MT": ["CTCL_TOP10_TO", "CTCL_TOP10_CC"],
                             "Payout Check": ["PAYOUT_CHECK_TO", "PAYOUT_CHECK_CC"],
                             "Cash Risk Codes": ["CTCL_SHORTFALL_EMAIL_TO", "CTCL_SHORTFALL_EMAIL_CC"]},
              "cred": {"SMTP sender (email account)": {"user_key": "CTCL_SENDER_EMAIL",
@@ -103,6 +104,9 @@ PIPELINES = {
                       "NCDEX login": {"user_key": "CTCL_NCDEX_USER",
                        "pass_key": "CTCL_NCDEX_PASSWORD",
                        "note": "NCDEX portal login used for the CTCL NCDEX download"},
+                      "Top20 Excel password": {"single_key": "CTCL_TOP20_XLSX_PASSWORD", "default": "master123",
+                       "note": "password on the three Run 1 Top20 emails (CDR+MT, V2, V1). Shown as plain text on purpose. "
+                               "Blank = master123. Applies from the next Top20 run."},
                       "MCX 90% login": {"user_key": "CTCL_MCX90_USER",
                        "pass_key": "CTCL_MCX90_PASSWORD",
                        "note": "eclear.mcxccl.com login used by MCX_90_PERCENT_FILE_API.py"},
