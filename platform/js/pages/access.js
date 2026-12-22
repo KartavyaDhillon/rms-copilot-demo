@@ -112,7 +112,7 @@
     let matrix = null;
     const roleKey = () => $("#uf_role").value;
     if (canPerm) {
-      const draw = () => { matrix = permMatrix($("#uf_matrix"), roleBaseline(roleKey()), u.overrides || [], roleCeiling(roleKey()), roleLevel(roleKey())); };
+      const draw = () => { matrix = permMatrix($("#uf_matrix"), roleBaseline(roleKey()), u.overrides || [], roleCeiling(roleKey()), roleLevel(roleKey()), !!roleKey()); };
       draw();
       $("#uf_role").onchange = draw;
     }
@@ -171,7 +171,8 @@
      base      = {module:[actions]} the role gives
      overrides = [{module,action,effect}] current per-user exceptions
      Cell state: inherited (role)  /  granted (extra for this user)  /  denied (removed for this user)  /  blocked (role can never hold it) */
-  function permMatrix(host, base, overrides, ceiling, level) {
+  function permMatrix(host, base, overrides, ceiling, level, hasRole) {
+    if (hasRole === undefined) hasRole = true;
     const adminOnly = new Set(S.mods.admin_only);
     const ov = {}; (overrides || []).forEach((o) => (ov[o.module + ":" + o.action] = o.effect));
     const groups = {}; S.mods.modules.forEach((m) => (groups[m.group] = (groups[m.group] || []).concat(m)));
@@ -184,7 +185,7 @@
           const st = b ? "blk" : (ov[k] === "GRANT" ? "grant" : ov[k] === "DENY" ? "deny" : inh ? "inh" : "");
           return '<td class="c ' + st + '"><input type="checkbox" data-k="' + k + '" ' + (on ? "checked " : "") + (b ? "disabled" : "") + "></td>";
         }).join("") + '<td class="c" style="white-space:nowrap">' +
-          '<button type="button" class="btn" data-q="all" data-m="' + m.key + '" title="Tick every right this role can hold, for this module only">Full access</button> ' +
+          '<button type="button" class="btn" data-q="all" data-m="' + m.key + '"' + (hasRole ? ' title="Tick every right this role can hold, for this module only"' : ' disabled title="Select a role first"') + '>Full access</button> ' +
           '<button type="button" class="btn" data-q="none" data-m="' + m.key + '" title="Untick everything in this row">Untick all</button></td></tr>').join("")).join("") + "</tbody></table></div>" +
       '<div class="card-sub" style="margin-top:6px"><span class="acc-key inh"></span> from role &nbsp; <span class="acc-key grant"></span> extra for this user &nbsp; <span class="acc-key deny"></span> removed for this user &nbsp; <span class="acc-key blk"></span> not allowed for this role</div>';
     const applyCb = (cb) => {
