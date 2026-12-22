@@ -976,8 +976,58 @@ _RUN_TOOLS = {"run_peak_margin", "run_ctcl", "run_concentration", "run_cnc_f11",
 # The current user message, set per-turn so _run_tool can check intent.
 _CURRENT_USER_MSG = ""
 
+# ── RBAC: the agent acts AS the signed-in employee ───────────────────────────────────────────────
+# run_agent_chat(user=<employee_id>) records who is asking; EVERY tool call (including a tool call the
+# model "leaked" as text and we rescue-run) passes _authorize_tool() first, which re-reads that employee's
+# CURRENT permissions - so a revoked permission also stops an in-flight conversation. The agent can never
+# do anything the same person could not do by clicking the button or calling the API.
+import contextvars as _ctxv
+_AGENT_USER = _ctxv.ContextVar("rms_agent_user", default=None)
+
+
+def _authorize_tool(name: str):
+    """None = allowed, else a result dict the model/UI will see instead of the tool output."""
+    try:
+        from core import rbac as _rb
+        from core import rbac_registry as _rg
+        md = _rb.mode()
+        if md == "off":
+            return None
+        eid = _AGENT_USER.get()
+        mod_act = _rg.AGENT_TOOL_PERMISSION.get(name)
+        if eid == _rb.SYSTEM_ACTOR:
+            ident = _rb.system_identity()
+        else:
+            ident = _rb.get_identity(eid) if eid else None
+        ok = bool(ident and ident.get("active") and mod_act and _rb.can_tool(ident, name))
+        if ok:
+            return None
+        _rb.audit(eid or "anonymous", "AGENT_TOOL_DENIED" if md == "enforce" else "WOULD_DENY",
+                  module=mod_act[0] if mod_act else None, action=mod_act[1] if mod_act else None,
+                  detail=f"AI tool: {name}", throttle=30)
+        if md != "enforce":
+            return None
+        why = ("not signed in" if not ident else
+               "that tool is not registered for access control" if not mod_act else
+               f"you don't have {mod_act[1]} permission on {_rg.MODULE_NAME.get(mod_act[0], mod_act[0])}")
+        return {"blocked": True, "tool_blocked": name,
+                "reason": f"Permission denied: {why}. I did NOT run anything. "
+                          f"Ask an administrator for access if you need it."}
+    except Exception as e:                      # fail CLOSED when enforcing
+        print(f"[rbac] agent gate error: {type(e).__name__}: {e}", flush=True)
+        try:
+            from core import rbac as _rb
+            if _rb.mode() != "enforce":
+                return None
+        except Exception:
+            pass
+        return {"blocked": True, "tool_blocked": name, "reason": "Permission check failed; nothing was run."}
+
 
 def _run_tool(name: str, args: dict) -> dict:
+    _deny = _authorize_tool(name)
+    if _deny is not None:
+        return _deny
     # ── SAFETY GUARD: never EXECUTE a pipeline from an informational question ──
     if name in _RUN_TOOLS:
         msg = _CURRENT_USER_MSG.lower()
@@ -1723,7 +1773,7 @@ def _log_chat(question: str, tools: list, answer: str, mode: str = "agent"):
         pass  # logging must never break the chat
 
 
-def run_agent_chat(user_message: str, history: list, on_step=None, max_steps: int = 8) -> tuple:
+def run_agent_chat(user_message: str, history: list, on_step=None, max_steps: int = 8, user=None) -> tuple:
     """
     Main entry point for the chat UI.
 
@@ -1742,6 +1792,9 @@ def run_agent_chat(user_message: str, history: list, on_step=None, max_steps: in
     if on_step is None:
         on_step = lambda ev: None
 
+    # RBAC: who is asking (employee id). Always (re)set so a stale value can never leak between calls.
+    _AGENT_USER.set((user or {}).get("employee_id") if isinstance(user, dict) else user)
+
     # Make the user message visible to the run-tool safety guard.
     global _CURRENT_USER_MSG
     _CURRENT_USER_MSG = user_message
@@ -1750,6 +1803,18 @@ def run_agent_chat(user_message: str, history: list, on_step=None, max_steps: in
     # the free tier's 6000 TPM limit). Falls back to all tools if unsure.
     global _ACTIVE_TOOLS
     _ACTIVE_TOOLS = _select_tools(user_message)
+    # RBAC (convenience only - the real gate is _authorize_tool at execution): don't offer the model
+    # tools this person may not use, so it doesn't plan around them.
+    try:
+        from core import rbac as _rb
+        if _rb.mode() == "enforce" and _AGENT_USER.get() and _AGENT_USER.get() != _rb.SYSTEM_ACTOR:
+            _ident = _rb.get_identity(_AGENT_USER.get())
+            _base = _ACTIVE_TOOLS if _ACTIVE_TOOLS is not None else TOOLS
+            _ok = [t for t in _base if _rb.can_tool(_ident, (t.get("function") or {}).get("name", ""))]
+            if _ok:
+                _ACTIVE_TOOLS = _ok
+    except Exception:
+        pass
 
     # Collect tool names for the audit log (wraps the caller's on_step).
     _tools_used = []
@@ -1896,17 +1961,17 @@ def _humanize_error(e, detected=None) -> str:
 
 
 # ── backward-compat shims ─────────────────────────────────────────────────────
-def run_agent(goal, verbose=True, max_steps=8):
+def run_agent(goal, verbose=True, max_steps=8, user=None):
     def printer(ev):
         if not verbose: return
         if ev["type"] == "tool_start":
             print(f"[step {ev['step']}] → {ev['tool']} {ev['args']}")
         elif ev["type"] == "tool_done":
             print(f"           ← {ev['result_preview']}")
-    answer, _ = run_agent_chat(goal, [], printer, max_steps)
+    answer, _ = run_agent_chat(goal, [], printer, max_steps, user=user)
     return answer
 
-def run_agent_traced(goal, max_steps=8):
+def run_agent_traced(goal, max_steps=8, user=None):
     steps = []
-    answer, _ = run_agent_chat(goal, [], steps.append, max_steps)
+    answer, _ = run_agent_chat(goal, [], steps.append, max_steps, user=user)
     return {"answer": answer, "steps": steps}

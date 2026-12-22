@@ -18,6 +18,9 @@ USAGE  (from the rms-copilot folder)
     python tools\manage_users.py unadmin M0214478   (revoke admin)
     python tools\manage_users.py list
     python tools\manage_users.py bulk employees.csv
+    python tools\manage_users.py superadmin M0214478     (RBAC: first Super Admin / break-glass)
+    python tools\manage_users.py role M0214483 operator  (RBAC: admin | operator | viewer | none)
+    python tools\manage_users.py roles
 
 BULK
 ────
@@ -132,6 +135,44 @@ def cmd_unadmin(args):
     print(f"  ✓ Admin revoked for {args.employee_id.upper()}" if r["ok"] else "  ✕ No such account")
 
 
+def cmd_superadmin(args):
+    """Bootstrap / break-glass: make an account the Super Admin (RBAC). Runs on the server only - this is how
+    the FIRST Super Admin exists. No password lives in the code: an existing account keeps its own password;
+    a new one gets a generated password printed once (or the one you pass with --password)."""
+    from core import rbac
+    r = rbac.make_super_admin(args.employee_id, args.name, args.password)
+    print()
+    print(f"  ✓ {r['employee_id']} is now a Super Admin")
+    if r["created"]:
+        print(f"    Account created. Temporary password (shown ONCE): {r['password']}")
+        print("    They must change it at first sign-in.")
+    else:
+        print("    Existing account - its password was not touched.")
+    print()
+    print("  RBAC is in ENFORCE mode by default and now has an active Super Admin, so from the next")
+    print("  server restart every other user needs a role + permissions (Admin Dashboard > User & Access).")
+    print("  Until you have assigned roles, set RMS_RBAC_MODE=audit in .env (logs only, blocks nothing).")
+    print()
+
+
+def cmd_role(args):
+    from core import rbac
+    try:
+        n = rbac.set_role_cli(args.employee_id, args.role)
+    except rbac.RbacError as e:
+        print(f"  ✕ {e}")
+        return 1
+    print(f"  ✓ Role of {args.employee_id.upper()} set to {args.role}" if n else "  ✕ No such account")
+
+
+def cmd_roles(_args):
+    from core import rbac
+    print()
+    for r in rbac.list_roles():
+        print(f"  {r['key']:<14}{r['name']:<14}level {r['level']:<4}{r['users']} user(s)")
+    print()
+
+
 def cmd_list(_args):
     users = auth.list_users()
     if not users:
@@ -226,6 +267,16 @@ def main():
 
     ua = sub.add_parser("unadmin", help="revoke admin")
     ua.add_argument("employee_id"); ua.set_defaults(fn=cmd_unadmin)
+
+    sa = sub.add_parser("superadmin", help="RBAC: make an account Super Admin (first-time bootstrap / break-glass)")
+    sa.add_argument("employee_id"); sa.add_argument("name", nargs="?", default=None)
+    sa.add_argument("--password", help="only used if the account does not exist yet")
+    sa.set_defaults(fn=cmd_superadmin)
+
+    ro = sub.add_parser("role", help="RBAC: set a role (super_admin|admin|operator|viewer|none)")
+    ro.add_argument("employee_id"); ro.add_argument("role"); ro.set_defaults(fn=cmd_role)
+
+    rl = sub.add_parser("roles", help="RBAC: list roles"); rl.set_defaults(fn=cmd_roles)
 
     l = sub.add_parser("list", help="show all accounts")
     l.set_defaults(fn=cmd_list)

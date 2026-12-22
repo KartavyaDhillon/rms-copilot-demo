@@ -38,6 +38,7 @@ window.addEventListener("error", function (e) {
 <link rel="stylesheet" href="/platform/css/app.css?v=5d">
 <link rel="stylesheet" href="/platform/css/scheduler.css?v=6">
 <link rel="stylesheet" href="/platform/css/tracker.css?v=9">
+<link rel="stylesheet" href="/platform/css/access.css?v=1">
 </head>
 <body>
 <div class="shell">
@@ -72,6 +73,7 @@ window.addEventListener("error", function (e) {
     </nav>
 
     <div class="side-foot">
+      <a class="nav-item" data-route="access" href="#/access" hidden><i data-icon="layers"></i><span>User &amp; Access</span></a>
       <a class="nav-item" data-route="settings" href="#/settings"><i data-icon="settings"></i><span>Settings</span></a>
       <button class="nav-item as-btn" id="railToggle" title="Collapse sidebar"><i data-icon="panel"></i><span>Collapse</span></button>
       <div class="server-pill" id="serverPill">
@@ -113,6 +115,7 @@ window.addEventListener("error", function (e) {
       <section class="page" id="page-files" hidden></section>
       <section class="page" id="page-email" hidden></section>
       <section class="page" id="page-settings" hidden></section>
+      <section class="page" id="page-access" hidden></section>
     </div>
   </main>
 </div>
@@ -133,6 +136,7 @@ window.addEventListener("error", function (e) {
 <script src="/platform/js/icons.js?v=5"></script>
 <script src="/platform/js/theme.js?v=5"></script>
 <script src="/platform/js/core.js?v=12"></script>
+<script src="/platform/js/rbac.js?v=1"></script>
 <script src="/platform/js/process-closedday.js?v=1"></script>
 <script src="/platform/js/charts.js?v=5"></script>
 <script src="/platform/js/pages/dashboard.js?v=12"></script>
@@ -147,6 +151,7 @@ window.addEventListener("error", function (e) {
 <script src="/platform/js/pages/files.js?v=5"></script>
 <script src="/platform/js/pages/email.js?v=5"></script>
 <script src="/platform/js/pages/settings.js?v=5"></script>
+<script src="/platform/js/pages/access.js?v=1"></script>
 <script src="/platform/js/rms-busy.js?v=3"></script>
 <script src="/platform/js/app.js?v=11"></script>
 </body>

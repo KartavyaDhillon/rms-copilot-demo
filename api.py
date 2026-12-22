@@ -422,6 +422,8 @@ def serve_dashboard(embed: int = 0):
         # anywhere (server is the source of truth). Injected at serve time —
         # dashboard.html on disk is never modified.
         html = html.replace("</body>",
+                            '<script src="/platform/js/rbac.js?v=1"></script>'
+                            '<script src="/platform/js/process-rbac.js?v=1"></script>'
                             '<script src="/platform/js/rms-busy.js?v=3"></script>'
                             '<script src="/platform/js/process-locks.js?v=12"></script>'
                             '<script src="/platform/js/process-probable-box.js?v=5"></script>'
@@ -2827,9 +2829,23 @@ def ask(q: Question):
     return answer_compliance(q.question)
 
 
+def _rbac_employee(request):
+    """Employee id of the signed-in caller (from the verified cookie), or None. Used to run the AI agent
+    with THAT person's permissions."""
+    try:
+        u = request.scope.get("rbac_user")
+        if u:
+            return u["employee_id"]
+        from core import auth as _a
+        s = _a.current_user(request)
+        return s.get("sub") if s else None
+    except Exception:
+        return None
+
+
 @app.post("/agent")
-def agent(g: Goal):
-    return run_agent_traced(g.goal)
+def agent(g: Goal, request: Request):
+    return run_agent_traced(g.goal, user=_rbac_employee(request))
 
 
 @app.get("/peak-margin-stream/{index}")
@@ -3291,9 +3307,10 @@ async def agent_chat_stream(request: Request):
     body = await request.json()
     user_message = body.get("message", "")
     history      = body.get("history", [])
+    _agent_user  = _rbac_employee(request)       # the agent acts with THIS person's permissions only
 
     def gen():
-        for ev in stream_agent(user_message, history):
+        for ev in stream_agent(user_message, history, user=_agent_user):
             yield f"data: {json.dumps(ev)}\n\n"
         yield "data: {\"type\": \"end\"}\n\n"
 
@@ -8672,3 +8689,20 @@ def ctcl_get_run_log(run_no: int):
     if r:
               return {"ok": True, **r}
     return {"ok": False}
+
+
+# ── ROLE-BASED ACCESS CONTROL (core/rbac*.py) ───────────────────────────────────────────────
+# Kept at the very END of this file on purpose: add_middleware() makes the LAST middleware added the
+# OUTERMOST one, so RBAC sees (and can refuse) every request before any other middleware or route runs.
+# Modes: RMS_RBAC_MODE=enforce (default) | audit (log only) | off.  See core/rbac.py and docs/RBAC.md.
+# Only the schema step is wrapped: if the DB is briefly unreachable the app still boots, and the
+# middleware (which fails CLOSED while enforcing) keeps protecting every route.
+try:
+    from core import rbac as _rbac
+    _rbac.ensure_schema()
+except Exception as _rb_e:
+    print(f"[rbac] schema check failed at startup: {type(_rb_e).__name__}: {_rb_e}", flush=True)
+from core.rbac_routes import router as _rbac_router
+from core.rbac_mw import RBACMiddleware as _RBACMiddleware
+app.include_router(_rbac_router)
+app.add_middleware(_RBACMiddleware)

@@ -6,7 +6,7 @@ import queue, threading, json
 from core.agent import run_agent_chat
 
 
-def stream_agent(user_message: str, history: list):
+def stream_agent(user_message: str, history: list, user=None):
     """
     Generator that yields SSE-style event dicts as the agent works.
     Yields events:
@@ -23,7 +23,8 @@ def stream_agent(user_message: str, history: list):
 
     def worker():
         try:
-            answer, updated_history = run_agent_chat(user_message, history, on_step)
+            # `user` = the signed-in employee id: the agent runs with THAT person's permissions (core/rbac.py)
+            answer, updated_history = run_agent_chat(user_message, history, on_step, user=user)
             holder["answer"]  = answer
             holder["history"] = updated_history
         except Exception as e:

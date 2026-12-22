@@ -3,7 +3,7 @@
   window.RMS = window.RMS || {};
   const $ = RMS.$;
   const ROUTES = ["dashboard", "process", "history", "tracker", "analytics", "reports",
-                  "assistant", "scheduler", "downloads", "files", "email", "settings"];
+                  "assistant", "scheduler", "downloads", "files", "email", "settings", "access"];
 
   RMS.go = function (route) { location.hash = "#/" + route; };
 
@@ -13,7 +13,13 @@
   }
 
   function navigate() {
-    const r = currentRoute();
+    let r = currentRoute();
+    // RBAC (UI only - the server enforces the same rules): a route the user may not open falls back to the
+    // first one they may, with a clear message instead of an empty page.
+    if (RMS.perm && RMS.perm.me && !RMS.perm.routeAllowed(r)) {
+      const to = RMS.perm.firstAllowedRoute();
+      if (to !== r) { RMS.perm.deny("You don't have permission to open that page."); location.hash = "#/" + to; return; }
+    }
     ROUTES.forEach((name) => {
       const page = $("#page-" + name);
       if (!page) return;
@@ -192,6 +198,10 @@
 
     document.addEventListener("keydown", onKey);
     window.addEventListener("hashchange", navigate);
+    // permissions arrive after first paint: re-check the current page once they're known / whenever they change
+    document.addEventListener("rms:perm", () => {
+      if (RMS.perm && RMS.perm.me && !RMS.perm.routeAllowed(currentRoute())) navigate();   // only when the open page is no longer allowed
+    });
 
     clock(); setInterval(clock, 1000);
     marketChips(); setInterval(marketChips, 30000);
