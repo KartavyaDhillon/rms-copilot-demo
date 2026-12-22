@@ -121,22 +121,41 @@
       try { const r = await j("/rbac/users/" + encodeURIComponent(eid) + "/reset-password", { method: "POST" }); showSecret(r.employee_id, r.temporary_password); } catch (e) { msg(e.message, true); }
     };
     $("#uf_save").onclick = async () => {
-      const data = { name: $("#uf_name").value.trim(), email: $("#uf_email").value.trim(), department: $("#uf_dept").value.trim(), designation: $("#uf_desig").value.trim() };
+      const saveBtn = $("#uf_save"); if (saveBtn.disabled) return;
+      saveBtn.disabled = true;
+      const data ={ name: $("#uf_name").value.trim(), email: $("#uf_email").value.trim(), department: $("#uf_dept").value.trim(), designation: $("#uf_desig").value.trim() };
       if (!self) { data.role = roleKey() || null; data.active = $("#uf_active").checked; }
       try {
         if (isNew) {
           data.employee_id = $("#uf_id").value.trim();
           if (matrix) data.permissions = matrix.value();
           const r = await j("/rbac/users", { method: "POST", body: JSON.stringify(data) });
-          close(); showSecret(r.employee_id, r.temporary_password); render(el);
+          close(); render(el);
+          const sh = r.sheet || {};
+          doneBox("User created", data.name + " (" + r.employee_id + ") can sign in with the default password and must change it at first login. " +
+            (sh.ok ? "Added to the roster sheet." : "Roster sheet NOT updated: " + (sh.error || "unknown reason") + "."));
         } else {
           await j("/rbac/users/" + encodeURIComponent(eid), { method: "PUT", body: JSON.stringify(data) });
           if (matrix) await j("/rbac/users/" + encodeURIComponent(eid) + "/permissions", { method: "PUT", body: JSON.stringify({ overrides: matrix.value() }) });
-          msg("Saved. Changes apply on the person's next request.");
-          setTimeout(() => { close(); render(el); }, 700);
+          close(); render(el);
+          doneBox("Saved successfully", u.name + " (" + eid + ") was updated. The new role and permissions apply on their next request.");
         }
-      } catch (e) { msg(e.message, true); }
+      } catch (e) {
+        saveBtn.disabled = false;
+        msg(e.message, true);
+        RMS.toast("err", "Could not save", e.message);
+      }
     };
+  }
+  /* small confirmation popup that closes itself after a few seconds (or on OK) */
+  function doneBox(title, text) {
+    const close = RMS.modal(title,
+      '<div style="display:flex;gap:12px;align-items:flex-start;padding:4px 2px"><span style="font-size:26px;color:var(--ok)">✓</span>' +
+      '<div style="font-size:13.5px;line-height:1.55">' + esc(text) + "</div></div>" +
+      '<div class="acc-actions"><span style="flex:1"></span><button class="btn primary" id="dn_ok">OK</button></div>', { width: 440 });
+    const b = $("#dn_ok"); if (b) b.onclick = close;
+    RMS.toast("ok", title, "");
+    setTimeout(close, 4000);
   }
   const field = (l, h) => '<label class="acc-f"><span>' + l + "</span>" + h + "</label>";
   function roleBaseline(k) { const r = (S.roles || []).find((x) => x.key === k); return r ? r.permissions || {} : {}; }
@@ -158,18 +177,31 @@
     const groups = {}; S.mods.modules.forEach((m) => (groups[m.group] = (groups[m.group] || []).concat(m)));
     const isOn = (m, a) => { const k = m + ":" + a; if (ov[k] === "DENY") return false; if (ov[k] === "GRANT") return true; return (base[m] || []).indexOf(a) >= 0; };
     const blocked = (m, a) => (ceiling && ceiling.indexOf(a) < 0) || (adminOnly.has(m) && level < 80);
-    host.innerHTML = '<div class="acc-wrap" style="max-height:340px;overflow:auto"><table class="acc-tbl acc-mx"><thead><tr><th>Module</th>' + ACTIONS.map((a) => "<th>" + a.charAt(0) + a.slice(1).toLowerCase() + "</th>").join("") + "</tr></thead><tbody>" +
-      Object.keys(groups).map((g) => '<tr class="grp"><td colspan="' + (ACTIONS.length + 1) + '">' + esc(g) + "</td></tr>" + groups[g].map((m) =>
+    host.innerHTML = '<div class="acc-wrap" style="max-height:340px;overflow:auto"><table class="acc-tbl acc-mx"><thead><tr><th>Module</th>' + ACTIONS.map((a) => "<th>" + a.charAt(0) + a.slice(1).toLowerCase() + "</th>").join("") + "<th>Tick all in this row</th></tr></thead><tbody>" +
+      Object.keys(groups).map((g) => '<tr class="grp"><td colspan="' + (ACTIONS.length + 2) + '">' + esc(g) + "</td></tr>" + groups[g].map((m) =>
         "<tr><td>" + esc(m.name) + "</td>" + ACTIONS.map((a) => {
           const b = blocked(m.key, a), on = isOn(m.key, a), inh = (base[m.key] || []).indexOf(a) >= 0, k = m.key + ":" + a;
           const st = b ? "blk" : (ov[k] === "GRANT" ? "grant" : ov[k] === "DENY" ? "deny" : inh ? "inh" : "");
           return '<td class="c ' + st + '"><input type="checkbox" data-k="' + k + '" ' + (on ? "checked " : "") + (b ? "disabled" : "") + "></td>";
-        }).join("") + "</tr>").join("")).join("") + "</tbody></table></div>" +
+        }).join("") + '<td class="c" style="white-space:nowrap">' +
+          '<button type="button" class="btn" data-q="op" data-m="' + m.key + '" title="Tick everything an Operator can do, for this module only">Operator rights</button> ' +
+          '<button type="button" class="btn" data-q="adm" data-m="' + m.key + '" title="Tick everything, for this module only">Full access</button> ' +
+          '<button type="button" class="btn" data-q="none" data-m="' + m.key + '" title="Untick everything in this row">Untick all</button></td></tr>').join("")).join("") + "</tbody></table></div>" +
       '<div class="card-sub" style="margin-top:6px"><span class="acc-key inh"></span> from role &nbsp; <span class="acc-key grant"></span> extra for this user &nbsp; <span class="acc-key deny"></span> removed for this user &nbsp; <span class="acc-key blk"></span> not allowed for this role</div>';
-    host.querySelectorAll("input[data-k]").forEach((cb) => (cb.onchange = () => {
+    const applyCb = (cb) => {
       const k = cb.dataset.k, [m, a] = k.split(":"), inh = (base[m] || []).indexOf(a) >= 0;
       if (cb.checked) { if (inh) delete ov[k]; else ov[k] = "GRANT"; } else { if (inh) ov[k] = "DENY"; else delete ov[k]; }
       const td = cb.parentElement; td.className = "c " + (ov[k] === "GRANT" ? "grant" : ov[k] === "DENY" ? "deny" : inh ? "inh" : "");
+    };
+    host.querySelectorAll("input[data-k]").forEach((cb) => (cb.onchange = () => applyCb(cb)));
+    /* Quick set per module row: Operator / Admin / Clear. Cells the role can never hold stay untouched. */
+    const preset = (key) => { const r = (S.roles || []).find((x) => x.key === key); return r && r.ceiling ? r.ceiling : ACTIONS; };
+    host.querySelectorAll("button[data-q]").forEach((btn) => (btn.onclick = () => {
+      const m = btn.dataset.m, q = btn.dataset.q, want = q === "adm" ? preset("admin") : q === "op" ? preset("operator") : [];
+      host.querySelectorAll('input[data-k^="' + m + ':"]').forEach((cb) => {
+        if (cb.disabled) return;
+        cb.checked = want.indexOf(cb.dataset.k.split(":")[1]) >= 0; applyCb(cb);
+      });
     }));
     return { value: () => Object.keys(ov).map((k) => { const [m, a] = k.split(":"); return { module: m, action: a, effect: ov[k] }; }) };
   }
@@ -192,8 +224,8 @@
     $("#rd_s").onclick = async () => {
       const perms = {};
       document.querySelectorAll("#rd_mx input[data-k]").forEach((cb) => { if (cb.checked && !cb.disabled) { const [m, a] = cb.dataset.k.split(":"); (perms[m] = perms[m] || []).push(a); } });
-      try { await j("/rbac/roles/" + key + "/permissions", { method: "PUT", body: JSON.stringify({ permissions: perms }) }); S.roles = null; close(); render(el); }
-      catch (e) { const m = $("#rd_msg"); m.textContent = e.message; m.style.color = "var(--err)"; }
+      try { await j("/rbac/roles/" + key + "/permissions", { method: "PUT", body: JSON.stringify({ permissions: perms }) }); S.roles = null; close(); render(el); doneBox("Role saved", "Baseline permissions for " + r.name + " were updated and apply immediately to everyone with this role."); }
+      catch (e) { const m = $("#rd_msg"); m.textContent = e.message; m.style.color = "var(--err)"; RMS.toast("err", "Could not save", e.message); }
     };
   }
 

@@ -546,7 +546,8 @@ def create_user(actor, data, request=None):
         raise RbacError("Unknown role.", 400)
     if role and not actor["is_super"] and role["level"] >= actor["level"]:
         raise RbacError("You can only assign roles below your own level.", 403)
-    pw = _temp_password()
+    from core import user_sheet as _sheet
+    pw = _sheet.DEFAULT_PASSWORD          # same default as roster-sheet accounts; must change at first login
     _auth.upsert_user(eid, name, pw, must_change=True)
     _exec("UPDATE app_users SET email=?, department=?, designation=?, role_id=? WHERE UPPER(employee_id)=?",
           (data.get("email"), data.get("department"), data.get("designation"), role["id"] if role else None, eid))
@@ -557,7 +558,9 @@ def create_user(actor, data, request=None):
           "department": data.get("department"), "designation": data.get("designation")}, request=request)
     if data.get("permissions"):
         set_user_overrides(actor, eid, data["permissions"], request=request)
-    return {"employee_id": eid, "temporary_password": pw}
+    sheet = _sheet.add_user(eid, name)
+    audit(actor["employee_id"], "USER_SHEET_ADD", target=eid, new={"ok": bool(sheet.get("ok")), "error": sheet.get("error")}, request=request)
+    return {"employee_id": eid, "default_password": True, "sheet": sheet}
 
 
 def update_user(actor, eid, data, request=None):

@@ -361,12 +361,21 @@ def test_user_deny_beats_role_grant(env):
     env.client("SA1").put("/rbac/users/AD1/permissions", json={"overrides": []})
 
 
-def test_create_user_edit_and_reset_flow(env):
+def test_create_user_edit_and_reset_flow(env, tmp_path, monkeypatch):
+    import openpyxl
+    sheet = tmp_path / "Book1.xlsx"
+    wb = openpyxl.Workbook(); wb.active.append(["EMPLOYEE ID", "PASSWORD", "NAME"]); wb.active.append(["OLD1", "default", "Old One"]); wb.save(sheet)
+    monkeypatch.setenv("USER_SHEET", str(sheet))
+    monkeypatch.setenv("USER_SHEET_STORE_PASSWORDS", "false")
     ad = env.client("AD1")
     r = ad.post("/rbac/users", json={"employee_id": "emp9", "name": "Test Nine", "email": "t9@x.com",
                                      "department": "RMS", "designation": "Analyst", "role": "viewer"})
     assert r.status_code == 200, r.text
-    pw = r.json()["temporary_password"]
+    from core import user_sheet
+    pw = user_sheet.DEFAULT_PASSWORD                     # new users always start on the default password
+    assert r.json()["sheet"]["ok"] and "temporary_password" not in r.json()
+    rows = [[c.value for c in row] for row in openpyxl.load_workbook(sheet).active.iter_rows(min_row=2)]
+    assert ["EMP9", "default", "Test Nine"] in rows       # roster sheet got the new row (status, never the password)
     assert env.auth.authenticate("EMP9", pw)["ok"]
     assert ad.post("/rbac/users", json={"employee_id": "EMP9", "name": "dup"}).status_code == 409
     r = ad.put("/rbac/users/EMP9", json={"designation": "Senior Analyst", "active": False})

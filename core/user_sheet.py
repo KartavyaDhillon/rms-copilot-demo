@@ -160,6 +160,39 @@ def mark_changed(employee_id, when=None, new_password=None):
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
+def add_user(employee_id, name):
+    """Append a new account to the roster sheet (used by User & Access -> New user).
+
+    Writes EMPLOYEE ID, the NAME (or note column) and the PASSWORD column — the
+    real default password only when USER_SHEET_STORE_PASSWORDS=true, otherwise
+    the status "default". Does nothing if the ID is already listed. Best-effort:
+    a sheet that is open in Excel must never undo an account already created.
+    """
+    try:
+        wb, ws, path = _open()
+        if ws is None:
+            return {"ok": False, "error": "sheet not found"}
+        c = _header_map(ws)
+        eid = (employee_id or "").strip().upper()
+        last = 1
+        for r in range(2, ws.max_row + 1):
+            v = ws.cell(row=r, column=c["id"]).value
+            if v is not None and str(v).strip():
+                last = r
+                if str(v).strip().upper() == eid:
+                    return {"ok": True, "already": True}
+        row = last + 1
+        ws.cell(row=row, column=c["id"]).value = eid
+        ws.cell(row=row, column=c["pw"]).value = DEFAULT_PASSWORD if store_plaintext() else "default"
+        ws.cell(row=row, column=c["name"] if "name" in c else c["note"]).value = (name or "").strip()
+        wb.save(path)
+        return {"ok": True, "stored": "password" if store_plaintext() else "status"}
+    except PermissionError:
+        return {"ok": False, "error": "sheet is open in Excel - close it and add the row by hand or restart"}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
 def sync_to_db(default_password=None):
     """Create a console account for every row in the sheet that doesn't have one.
 
