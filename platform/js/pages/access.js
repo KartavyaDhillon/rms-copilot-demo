@@ -176,11 +176,13 @@
     const adminOnly = new Set(S.mods.admin_only);
     const ov = {}; (overrides || []).forEach((o) => (ov[o.module + ":" + o.action] = o.effect));
     const groups = {}; S.mods.modules.forEach((m) => (groups[m.group] = (groups[m.group] || []).concat(m)));
+    Object.keys(groups).forEach((g) => groups[g].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })));   // A-Z inside each group
     const isOn = (m, a) => { const k = m + ":" + a; if (ov[k] === "DENY") return false; if (ov[k] === "GRANT") return true; return (base[m] || []).indexOf(a) >= 0; };
     const blocked = (m, a) => (ceiling && ceiling.indexOf(a) < 0) || (adminOnly.has(m) && level < 80);
-    host.innerHTML = '<div class="acc-wrap" style="max-height:340px;overflow:auto"><table class="acc-tbl acc-mx"><thead><tr><th>Module</th>' + ACTIONS.map((a) => "<th>" + a.charAt(0) + a.slice(1).toLowerCase() + "</th>").join("") + "<th>Tick all in this row</th></tr></thead><tbody>" +
-      Object.keys(groups).map((g) => '<tr class="grp"><td colspan="' + (ACTIONS.length + 2) + '">' + esc(g) + "</td></tr>" + groups[g].map((m) =>
-        "<tr><td>" + esc(m.name) + "</td>" + ACTIONS.map((a) => {
+    host.innerHTML = '<input type="search" class="acc-mx-search" placeholder="Search process / module name..." style="width:100%;margin:0 0 8px;padding:9px 12px;border-radius:10px;border:1px solid var(--line-2);background:transparent;color:inherit">' +
+      '<div class="acc-wrap" style="max-height:340px;overflow:auto"><table class="acc-tbl acc-mx"><thead><tr><th>Module</th>' + ACTIONS.map((a) => "<th>" + a.charAt(0) + a.slice(1).toLowerCase() + "</th>").join("") + "<th>Tick all in this row</th></tr></thead><tbody>" +
+      Object.keys(groups).map((g) => '<tr class="grp" data-grp="' + esc(g) + '"><td colspan="' + (ACTIONS.length + 2) + '">' + esc(g) + "</td></tr>" + groups[g].map((m) =>
+        '<tr data-row="' + esc(g) + '" data-name="' + esc((m.name + " " + m.key).toLowerCase()) + '"><td>' + esc(m.name) + "</td>" + ACTIONS.map((a) => {
           const b = blocked(m.key, a), on = isOn(m.key, a), inh = (base[m.key] || []).indexOf(a) >= 0, k = m.key + ":" + a;
           const st = b ? "blk" : (ov[k] === "GRANT" ? "grant" : ov[k] === "DENY" ? "deny" : inh ? "inh" : "");
           return '<td class="c ' + st + '"><input type="checkbox" data-k="' + k + '" ' + (on ? "checked " : "") + (b ? "disabled" : "") + "></td>";
@@ -195,6 +197,16 @@
     };
     host.querySelectorAll("input[data-k]").forEach((cb) => (cb.onchange = () => applyCb(cb)));
     /* Quick set per module row: Operator / Admin / Clear. Cells the role can never hold stay untouched. */
+    /* Search: hides rows that don't match (their ticks are kept) and group headings with nothing left. */
+    host.querySelector(".acc-mx-search").oninput = (ev) => {
+      const q = ev.target.value.trim().toLowerCase(), shown = {};
+      host.querySelectorAll("tr[data-row]").forEach((tr) => {
+        const ok = !q || tr.dataset.name.indexOf(q) >= 0;
+        tr.style.display = ok ? "" : "none";
+        if (ok) shown[tr.dataset.row] = true;
+      });
+      host.querySelectorAll("tr.grp").forEach((tr) => (tr.style.display = shown[tr.dataset.grp] ? "" : "none"));
+    };
     /* "Full access" = every box the CHOSEN role can hold (Operator -> Operator's rights, Admin -> Admin's rights);
        boxes the role can never hold are disabled and stay untouched. */
     host.querySelectorAll("button[data-q]").forEach((btn) => (btn.onclick = () => {

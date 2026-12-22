@@ -69,8 +69,15 @@ MODULES = [
     ("update_limits", "Update Limits Data", "Processes", ["/ulimits"]),
     ("ftp_download", "FTP Download", "Processes", ["/ftp-download-stream"]),
     ("captcha_balance", "Captcha Balance / Auto-solve", "Processes", ["/captcha"]),
+    # ---- buttons in the top bar of the console (each its own switch)
+    ("top_upload_common", "Upload Common Files (top-bar button)", "Top Bar", ["/common/upload"]),
+    ("top_tcs_bancs", "TCS BANCS status & MCX download-mode switch (top bar)", "Top Bar",
+        ["/ops/tcs-status", "/ops/mcx-download-mode"]),
+    ("top_autofill", "AUTOFILL - captcha auto-fill switch (top bar)", "Top Bar",
+        ["/captcha/auto", "/captcha/token-auto"]),
+    ("top_change_contact", "Change email / number (top bar)", "Top Bar", ["/sched/contacts"]),
     # ---- files, backups, calendar
-    ("common_files", "Common Files", "Files & Backup", ["/common"]),
+    ("common_files", "Common Files (page)", "Files & Backup", ["/common"]),
     ("backups", "Backups & Archive", "Files & Backup",
         ["/backup-archive", "/backup-db", "/px/backup", "/px/backup-types", "/px/lookup",
          "/px/client-lookup", "/px/cli-client-lookup", "/px/backfill-db", "/px/backfill-fix-cli-dates",
@@ -116,6 +123,12 @@ AUTHED_PREFIXES = ("/platform",)          # css/js shell (login assets are PUBLI
 # Exact-path overrides  {(METHOD or "*", path): (module, action)}  - checked before the rules
 OVERRIDES = {
     ("*", "/approve-send"): ("peak_margin", "APPROVE"),
+    # top-bar "Change email / number" (lives under /sched but is its own switch)
+    ("*", "/sched/contacts/info"): ("top_change_contact", "VIEW"),
+    ("*", "/sched/contacts/scan"): ("top_change_contact", "VIEW"),
+    ("*", "/sched/contacts/history"): ("top_change_contact", "VIEW"),
+    ("*", "/sched/contacts/replace"): ("top_change_contact", "EDIT"),
+    ("*", "/sched/contacts/undo"): ("top_change_contact", "EDIT"),
     ("*", "/sa/missing-file/decision"): ("short_allocation", "APPROVE"),
     ("*", "/ms15/alloc/prompt/answer"): ("allocation_report", "EXECUTE"),
     ("*", "/px/config"): None,                                   # decided below (GET VIEW / POST MANAGE)
@@ -299,7 +312,7 @@ def is_valid_pair(module, action):
 # ----------------------------------------------------------------------------
 # Default roles
 # ----------------------------------------------------------------------------
-ALL_PROCESS_MODULES = [m[0] for m in MODULES if m[2] in ("Processes", "Files & Backup", "Dashboard", "Automation")]
+ALL_PROCESS_MODULES = [m[0] for m in MODULES if m[2] in ("Processes", "Files & Backup", "Dashboard", "Automation", "Top Bar")]
 
 DEFAULT_ROLES = [
     # key, name, description, level, ceiling (actions the role may ever hold; None = all)
