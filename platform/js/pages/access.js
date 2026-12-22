@@ -184,8 +184,7 @@
           const st = b ? "blk" : (ov[k] === "GRANT" ? "grant" : ov[k] === "DENY" ? "deny" : inh ? "inh" : "");
           return '<td class="c ' + st + '"><input type="checkbox" data-k="' + k + '" ' + (on ? "checked " : "") + (b ? "disabled" : "") + "></td>";
         }).join("") + '<td class="c" style="white-space:nowrap">' +
-          '<button type="button" class="btn" data-q="op" data-m="' + m.key + '" title="Tick everything an Operator can do, for this module only">Operator rights</button> ' +
-          '<button type="button" class="btn" data-q="adm" data-m="' + m.key + '" title="Tick everything, for this module only">Full access</button> ' +
+          '<button type="button" class="btn" data-q="all" data-m="' + m.key + '" title="Tick every right this role can hold, for this module only">Full access</button> ' +
           '<button type="button" class="btn" data-q="none" data-m="' + m.key + '" title="Untick everything in this row">Untick all</button></td></tr>').join("")).join("") + "</tbody></table></div>" +
       '<div class="card-sub" style="margin-top:6px"><span class="acc-key inh"></span> from role &nbsp; <span class="acc-key grant"></span> extra for this user &nbsp; <span class="acc-key deny"></span> removed for this user &nbsp; <span class="acc-key blk"></span> not allowed for this role</div>';
     const applyCb = (cb) => {
@@ -195,12 +194,13 @@
     };
     host.querySelectorAll("input[data-k]").forEach((cb) => (cb.onchange = () => applyCb(cb)));
     /* Quick set per module row: Operator / Admin / Clear. Cells the role can never hold stay untouched. */
-    const preset = (key) => { const r = (S.roles || []).find((x) => x.key === key); return r && r.ceiling ? r.ceiling : ACTIONS; };
+    /* "Full access" = every box the CHOSEN role can hold (Operator -> Operator's rights, Admin -> Admin's rights);
+       boxes the role can never hold are disabled and stay untouched. */
     host.querySelectorAll("button[data-q]").forEach((btn) => (btn.onclick = () => {
-      const m = btn.dataset.m, q = btn.dataset.q, want = q === "adm" ? preset("admin") : q === "op" ? preset("operator") : [];
+      const m = btn.dataset.m, on = btn.dataset.q === "all";
       host.querySelectorAll('input[data-k^="' + m + ':"]').forEach((cb) => {
         if (cb.disabled) return;
-        cb.checked = want.indexOf(cb.dataset.k.split(":")[1]) >= 0; applyCb(cb);
+        cb.checked = on; applyCb(cb);
       });
     }));
     return { value: () => Object.keys(ov).map((k) => { const [m, a] = k.split(":"); return { module: m, action: a, effect: ov[k] }; }) };
