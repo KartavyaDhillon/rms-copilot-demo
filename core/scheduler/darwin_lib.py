@@ -158,6 +158,10 @@ WA_ATTEMPTS = 3
 # --- Gentle reminder: a reply on the thread of the original mail, to each person who has not replied -------------
 REMINDER_ENABLED = True
 REMINDER_AFTER_HOURS = 24
+# Jagesh lists only the employees WITH a shortfall in his table. When he has replied to a mail (with a table) and an employee of
+# that mail is not in it, that employee is taken as "no shortfall" (nil) - he is not chased and the Act step does not wait for him.
+# Set False to go back to waiting for his answer for every employee.
+JAGESH_SILENCE_IS_NIL = True
 REMINDER_CC = list(CC)
 
 # --- Fixed values (captured from your own browser - they are NOT secrets) ----------------------
@@ -1060,6 +1064,28 @@ def parse_amount_lines(text: str, sent: dict) -> dict:
     return {e: ", ".join(p) for e, p in out.items() if p}
 
 
+_CODE_NAME_PAN = re.compile(r"(?<![A-Za-z0-9])(?P<code>" + r"(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{5,12}" + r")\s*[-–—:]+\s*"
+                            r"(?P<name>[A-Za-z][A-Za-z .'\-]{1,60}?)\s*[-–—:]+\s*(?P<pan>[A-Za-z]{5}\d{4}[A-Za-z])(?![A-Za-z0-9])")
+
+
+def parse_code_name_lines(text: str, sent: dict) -> dict:
+    """Manohar's third way of answering: plain text, no table -
+        'Below trading code found 9LDH264 - MAHESH SAHNAN - AHJPM1626Q   LDH11094 - ADITIYA GANDHI - DDJPG3360N'
+    (trading code - client name - PAN, one or many, on one line or several). Each triple belongs to the employee whose NAME matches
+    the client name, or whose PAN is the one written. -> {EMP ID: {"Trading a/c": "CODE1, CODE2"}}. Nothing else is guessed."""
+    out: dict[str, list] = {}
+    flat = re.sub(r"\s+", " ", text or "")
+    for m in _CODE_NAME_PAN.finditer(flat):
+        code, who, pan = m.group("code").upper(), m.group("name").strip(" -–—:"), m.group("pan").upper()
+        for emp, v in sent.items():
+            rec_pan = str(((v.get("record") or {}).get("Pan No.")) or "").strip().upper()
+            if same_person(who, v.get("name", "")) or (rec_pan and rec_pan == pan):
+                if code not in out.setdefault(emp.upper(), []):
+                    out[emp.upper()].append(code)
+                break
+    return {emp: {"Trading a/c": ", ".join(codes)} for emp, codes in out.items() if codes}
+
+
 def parse_reply(msg, sent: dict) -> dict:
     """What did the person ADD to our table? Compared with what we sent:
     - any column that is not one of ours (e.g. 'S/F AMOUNT', 'Terminal Id Status', 'trading a/c')
@@ -1091,6 +1117,11 @@ def parse_reply(msg, sent: dict) -> dict:
     if not changes:                                  # plain lines: 'CLIENT CODE - amount (EMP ID)'
         for emp, val in parse_amount_lines(text, sent).items():
             changes.setdefault(emp, {})["S/F amount"] = val
+        if changes:
+            tables = {**tables, **{e: {} for e in changes}}
+    if not changes:                                  # plain text: 'CODE - CLIENT NAME - PAN' (Manohar)
+        for emp, cols in parse_code_name_lines(text, sent).items():
+            changes.setdefault(emp, {}).update(cols)
         if changes:
             tables = {**tables, **{e: {} for e in changes}}
     lines = [re.sub(r"\s+", " ", ln).strip() for ln in text.splitlines()]
@@ -1230,6 +1261,9 @@ def collect_replies(state: dict) -> bool:
         return False
 
     seen = set(state["pop_seen2"])
+    # a reply that was stored as unreadable plain text (no rows) is read again - the reader may have learned its format since
+    seen -= {r.get("uid") for b in active for r in (b.get("replies") or {}).values()
+             if r.get("status") == "text" and not r.get("rows") and r.get("uid")}
     uidls: dict[str, int] = {}
     try:
         for line in pop.uidl()[1]:
@@ -1283,6 +1317,26 @@ def expected_senders(state: dict, b: dict) -> dict:
     return {a: n for a, n in REPLY_SENDERS.items() if n != "HR Team" or hr_asked}
 
 
+def uncovered_keys(state: dict, b: dict, addr: str, role: str) -> list:
+    """Employees of this mail (still open) that `role` has NOT answered yet - no reply at all, or a reply that left them out
+    (e.g. Jagesh answered for two of four employees, or Manohar's mail could not be read)."""
+    asked = {str(k).upper() for k in (state.get("mobile_asked") or {})}
+    keys = [k for k in b.get("keys", []) if k in state["sent"] and not (state["sent"].get(k) or {}).get("acted")]
+    if role == "HR Team":                                   # HR only answers for the employees it was asked about
+        keys = [k for k in keys if str(k).upper() in asked]
+    r = (b.get("replies") or {}).get(addr)
+    if not r:
+        return keys
+    if JAGESH_SILENCE_IS_NIL and role == "Jagesh" and r.get("status") == "table":
+        return []                                           # not in his table = no shortfall
+    got = {str(k).upper() for k in (r.get("rows") or {})}
+    return [k for k in keys if str(k).upper() not in got]
+
+
+def _addr_of(role: str):
+    return next((a for a, n in REPLY_SENDERS.items() if n == role), None)
+
+
 def log_reply_status(state: dict) -> None:
     now = datetime.now()
     for b in state["batches"]:
@@ -1290,14 +1344,21 @@ def log_reply_status(state: dict) -> None:
             continue
         need = expected_senders(state, b)
         missing = [name for addr, name in need.items() if addr not in b["replies"]]
+        gaps = {name: uncovered_keys(state, b, addr, name) for addr, name in need.items()}
+        gaps = {n: ks for n, ks in gaps.items() if ks}
         label = f"Mail of {b['sent_at']} ({len(b['keys'])} employee(s))"
-        if not missing:
+        if not missing and not gaps:
             if not b.get("done_logged"):
                 ok(f"{label}: all {len(need)} replies received")
                 b["done_logged"] = True
-        else:
+        elif missing:
             warn(f"{label}: {len(need) - len(missing)}/{len(need)} replies - "
                  f"still waiting for {', '.join(missing)}")
+        else:
+            warn(f"{label}: all {len(need)} have replied, but not for every employee")
+        for role, ks in gaps.items():                       # exactly WHO has not answered WHICH mail, for whom
+            names = ", ".join(f"{(state['sent'].get(k) or {}).get('name', k)} ({k})" for k in ks)
+            warn(f"   -> {role} has NOT answered the mail sent {_sent_at(b):%d-%b-%Y %H:%M} for: {names}")
 
 
 def finish_replies(state: dict, force_excel: bool = False) -> None:
@@ -1630,8 +1691,16 @@ def act_candidates(state: dict, skip: set) -> tuple[list, list]:
                             j_date = datetime.strptime(str(r.get("received_at", ""))[:10], "%Y-%m-%d").date()
                         except ValueError:
                             j_date = None
+            if row is None and role == "Jagesh" and JAGESH_SILENCE_IS_NIL and any(
+                    r.get("role") == "Jagesh" and r.get("status") == "table" for r in (batch or {}).get("replies", {}).values()):
+                rep = next(r for r in batch["replies"].values() if r.get("role") == "Jagesh" and r.get("status") == "table")
+                cells[role] = "NA"                     # replied with a table that does not list him: no shortfall
+                warn(f"{v.get('name')} ({key}): not in Jagesh's table of {str(rep.get('received_at', ''))[:16]} "
+                     f"(mail of {_sent_at(batch):%d-%b-%Y %H:%M}) - taken as NO shortfall")
+                continue
             if row is None:
-                why.append(f"{role} has not replied for this employee yet")
+                mail_txt =f" (mail of {_sent_at(batch):%d-%b-%Y %H:%M})" if batch else ""
+                why.append(f"{role} has not replied for this employee yet{mail_txt}")
                 continue
             cell = pick_cell(row, role)
             if cell is None:
@@ -2212,10 +2281,11 @@ def overdue_batches(state: dict, force: bool = False) -> list:
         emps = [(state["sent"][k].get("name", k), state["sent"][k].get("emp_code") or k)
                 for k in b["keys"] if k in state["sent"] and not state["sent"][k].get("acted")]
         got = {r.get("role"): r.get("received_at", "") for r in b["replies"].values()}
-        waiting = [r for r in ALERT_ROLES if r not in got]
+        waiting = [r for r in ALERT_ROLES if r not in got or (_addr_of(r) and uncovered_keys(state, b, _addr_of(r), r))]
         if not emps or not waiting:
             continue
-        replied = [(r, datetime.strptime(got[r], "%Y-%m-%d %H:%M:%S").strftime("%d-%b %H:%M")) for r in ALERT_ROLES if r in got]
+        replied = [(r, datetime.strptime(got[r], "%Y-%m-%d %H:%M:%S").strftime("%d-%b %H:%M")) for r in ALERT_ROLES
+                   if r in got and r not in waiting]
         out.append({"batch": b, "waiting": waiting, "replied": replied, "employees": emps,
                     "hours": int(age.total_seconds() // 3600), "sent_txt": _sent_at(b).strftime("%d-%b-%Y %H:%M")})
     return out
@@ -2341,9 +2411,9 @@ def alert_step_safe(state: dict, **kw) -> None:
 # ==========================================================================
 # 🔔 Gentle reminder (after REMINDER_AFTER_HOURS, on the thread of the original mail, to the person who has not replied)
 # ==========================================================================
-def _records_of(state: dict, b: dict) -> list:
+def _records_of(state: dict, b: dict, keys: list | None = None) -> list:
     out = []
-    for k in b["keys"]:
+    for k in (keys if keys else b["keys"]):
         rec = dict((state["sent"].get(k) or {}).get("record") or {})
         for c in COLUMNS:
             rec.setdefault(c, "")
@@ -2357,9 +2427,10 @@ def _records_of(state: dict, b: dict) -> list:
     return out
 
 
-def build_reminder(state: dict, b: dict, addr: str, role: str) -> EmailMessage:
+def build_reminder(state: dict, b: dict, addr: str, role: str, keys: list | None = None) -> EmailMessage:
+    """keys = only the employees this person still has not answered (the table in the reminder shows just those)."""
     esc = html.escape
-    original = build_message(_records_of(state, b))
+    original = build_message(_records_of(state, b, keys))
     o_html = original.get_body(("html",)).get_content()
     o_text = original.get_body(("plain",)).get_content()
     ask = " ".join(t for g, t in BODY_LINES if role.lower() in g.lower())
@@ -2411,7 +2482,7 @@ def due_reminders(state: dict, force: bool = False) -> list:
         if age < timedelta(hours=REMINDER_AFTER_HOURS, minutes=-DUE_GRACE_MIN) and not force:
             continue
         for addr, role in expected_senders(state, b).items():          # HR only when HR was asked for a contact number
-            if addr in b["replies"]:
+            if not uncovered_keys(state, b, addr, role):               # no reply, or a reply that left some employees out
                 continue
             if (b.get("reminders") or {}).get(addr) and not force:
                 continue
@@ -2426,8 +2497,9 @@ def reminder_step(state: dict, preview: bool = False) -> None:
         info(f"Reminder: nobody needs one yet (after {REMINDER_AFTER_HOURS} h without a reply)")
         return
     for b, addr, role in items:
-        msg = build_reminder(state, b, addr, role)
-        label = f"{role} - mail of {_sent_at(b):%d-%b %H:%M}"
+        left = uncovered_keys(state, b, addr, role)
+        msg = build_reminder(state, b, addr, role, left if len(left) < len(b.get("keys", [])) else None)
+        label = f"{role} - mail of {_sent_at(b):%d-%b-%Y %H:%M}" + (f" (for {len(left)} employee(s))" if left else "")
         if preview:
             path = HERE / f"Reminder_{role.replace(' ', '_')}_{_sent_at(b):%Y%m%d_%H%M}.eml"
             path.write_bytes(bytes(msg))
