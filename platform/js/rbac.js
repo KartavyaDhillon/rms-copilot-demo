@@ -110,7 +110,7 @@
     ctcl: "ctcl_vs_nmass", cli: "cli_prudential", r1r2: "r1_r2", reco: "reconciliation", mtfic: "mtf_impact_cost",
     alloc: "allocation_report", ms15: "margin_shortage", probable: "probable", physdel: "physical_delivery",
     physdelfile: "physical_delivery", liveallocation: "live_allocation", mcxcash: "mcx_cash", mcxcomm: "mcx_comm_limit",
-    ncdexcomm: "ncdex_comm_limit", ncomm: "ncomm_limit", pld: "pl_derivative", mtfconc: "mtf_concentration", mtfof: "mtf_order_file", cncf11: "cnc_f11",
+    ncdexcomm: "ncdex_comm_limit", mtfconc: "mtf_concentration", mtfof: "mtf_order_file", cncf11: "cnc_f11",
     payoutchk: "payout_check", obligation: "obligation", tpp: "tpp", mst: "margin_shortfall_track",
     entrisk: "enterprise_risk", captchabal: "captcha_balance", files70: "files_76", dc_master: "daycards",
     dc_sa: "daycards", dc_eodsar: "daycards",

@@ -54,8 +54,6 @@ MODULES = [
     ("mcx_cash", "MCX Cash Maintenance", "Processes", ["/mcx-cash"]),
     ("mcx_comm_limit", "MCX Comm Limit", "Processes", ["/mcx-comm"]),
     ("ncdex_comm_limit", "NCDEX Comm Limit", "Processes", ["/ncdex-comm"]),
-    ("ncomm_limit", "NSE Comm Limit File", "Processes", ["/ncomm"]),
-    ("pl_derivative", "Profit Loss Derivative", "Processes", ["/pld"]),
     ("mtf_concentration", "MTF Concentration", "Processes", ["/mtf-conc"]),
     ("mtf_order_file", "MTF Order File", "Processes", ["/mtf-order", "/mtf-order-stream"]),
     ("mtf_impact_cost", "MTF Impact Cost", "Processes", ["/mtfic"]),
@@ -107,7 +105,7 @@ PIPE_MODULE = {
     "mtfic": "mtf_impact_cost", "alloc": "allocation_report", "ms15": "margin_shortage",
     "probable": "probable", "physdel": "physical_delivery", "physdelfile": "physical_delivery",
     "liveallocation": "live_allocation", "mcxcash": "mcx_cash", "mcxcomm": "mcx_comm_limit",
-    "ncdexcomm": "ncdex_comm_limit", "ncomm": "ncomm_limit", "pld": "pl_derivative", "mtfconc": "mtf_concentration", "mtfof": "mtf_order_file",
+    "ncdexcomm": "ncdex_comm_limit", "mtfconc": "mtf_concentration", "mtfof": "mtf_order_file",
     "cncf11": "cnc_f11", "payoutchk": "payout_check", "obligation": "obligation", "tpp": "tpp",
     "mst": "margin_shortfall_track", "entrisk": "enterprise_risk", "captchabal": "captcha_balance",
     "files70": "files_76", "dc_master": "daycards", "dc_sa": "daycards", "dc_eodsar": "daycards",
@@ -124,8 +122,6 @@ AUTHED_PREFIXES = ("/platform",)          # css/js shell (login assets are PUBLI
 
 # Exact-path overrides  {(METHOD or "*", path): (module, action)}  - checked before the rules
 OVERRIDES = {
-    ("*", "/pld/search"): ("pl_derivative", "DOWNLOAD"),      # the data leaves only by e-mail - that is a download
-    ("*", "/pld/fetch"): ("pl_derivative", "EXECUTE"),
     ("*", "/approve-send"): ("peak_margin", "APPROVE"),
     # top-bar "Change email / number" (lives under /sched but is its own switch)
     ("*", "/sched/contacts/info"): ("top_change_contact", "VIEW"),

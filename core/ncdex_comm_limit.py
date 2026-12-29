@@ -834,11 +834,6 @@ def run(trigger="manual", by="", alert=None) -> dict:
     _update(status="running", started=_iso(), finished="", error="", trigger=trigger, by=by, steps={},
             auto_tried=bool(st0.get("auto_tried")) or trigger in ("probable", "auto"), mailed=False, uploaded=False)
     result = {"ok": False}
-    try:                                    # NSE COMM LIMIT FILE follows NCDEX COMM LIMIT: starts 10 s after this run starts (once a day)
-        from core import ncomm_limit as _ncomm
-        _ncomm.hook_ncdex()
-    except Exception as _e:                                      # noqa: BLE001
-        log(f"link to NSE COMM LIMIT FILE failed: {type(_e).__name__}: {_e}")
     try:
         log(f"=== {NAME} started ({trigger}{', ' + by if by else ''}) ===")
         outs = {}
