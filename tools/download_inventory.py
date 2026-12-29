@@ -49,6 +49,8 @@ RUNS = {
     "mtf_concentration":    (1, "once a day"),
     "mcx_comm_limit":       (1, "once a day"),
     "ncdex_comm_limit":     (1, "once a day"),
+    "ncomm_limit":          (1, "once a day"),
+    "pl_derivative":        (1, "once a day"),
     "enterprise_risk":      (1, "once a day"),
     "mtf_order_file":       (1, "once a day"),
 }

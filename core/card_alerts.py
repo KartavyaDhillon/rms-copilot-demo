@@ -29,11 +29,11 @@ SCAN_EVERY_S = 60
 # card key (PIPELINES key / button) -> module that keeps its own alert numbers in its Settings (and sends its own alert)
 OWN_ALERT = {
     "mtfof": "core.mtf_order_file", "mtfconc": "core.mtf_concentration", "entrisk": "core.enterprise_risk",
-    "ncdexcomm": "core.ncdex_comm_limit", "mcxcomm": "core.mcx_comm_limit", "cncf11": "core.cnc_f11_card",
+    "ncdexcomm": "core.ncdex_comm_limit", "ncomm": "core.ncomm_limit", "pld": "core.pl_derivative", "mcxcomm": "core.mcx_comm_limit", "cncf11": "core.cnc_f11_card",
     "ms15": "core.ms15_auto", "payoutchk": "core.payout_check_card", "obligation": "core.obligation_card",
     "tpp": "core.tpp_card", "mst": "core.margin_shortfall_track",
 }
-OWN_LOGDIRS = {"mtfof", "mtfconc", "entrisk", "ncdexcomm", "mcxcomm", "cncf11", "ms15", "short_allocation", "payoutchk", "obligation", "tpp", "mst"}
+OWN_LOGDIRS = {"mtfof", "mtfconc", "entrisk", "ncdexcomm", "ncomm", "pld", "mcxcomm", "cncf11", "ms15", "short_allocation", "payoutchk", "obligation", "tpp", "mst"}
 
 _LOCK = threading.Lock()
 _LAST: dict = {}

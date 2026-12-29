@@ -434,7 +434,7 @@ def serve_dashboard(embed: int = 0):
                             '<script src="/platform/js/process-mcxcash.js?v=5"></script>'
                             '<script src="/platform/js/process-files70.js?v=6"></script><script src="/platform/js/process-daycards.js?v=13"></script>'
                             '<script src="/platform/js/process-saauto.js?v=2"></script><script src="/platform/js/process-updlimits.js?v=6"></script>'
-                            '<script src="/platform/js/process-ms15card.js?v=6"></script><script src="/platform/js/process-mcxcomm.js?v=1"></script><script src="/platform/js/process-ncdexcomm.js?v=1"></script><script src="/platform/js/process-mtfconc.js?v=1"></script><script src="/platform/js/process-mtforder.js?v=1"></script><script src="/platform/js/process-entrisk.js?v=3"></script><script src="/platform/js/process-entdata.js?v=1"></script><script src="/platform/js/process-cncf11.js?v=1"></script><script src="/platform/js/process-payoutchk.js?v=2"></script><script src="/platform/js/process-obligation.js?v=1"></script><script src="/platform/js/process-tpp.js?v=3"></script><script src="/platform/js/process-mst.js?v=1"></script><script src="/platform/js/process-cardlock.js?v=5"></script><script src="/platform/js/process-wanumbers.js?v=1"></script><script src="/platform/js/process-organizer.js?v=1"></script></body>', 1)
+                            '<script src="/platform/js/process-ms15card.js?v=6"></script><script src="/platform/js/process-mcxcomm.js?v=1"></script><script src="/platform/js/process-ncdexcomm.js?v=1"></script><script src="/platform/js/process-ncomm.js?v=1"></script><script src="/platform/js/process-pld.js?v=1"></script><script src="/platform/js/process-mtfconc.js?v=1"></script><script src="/platform/js/process-mtforder.js?v=1"></script><script src="/platform/js/process-entrisk.js?v=3"></script><script src="/platform/js/process-entdata.js?v=1"></script><script src="/platform/js/process-cncf11.js?v=1"></script><script src="/platform/js/process-payoutchk.js?v=2"></script><script src="/platform/js/process-obligation.js?v=1"></script><script src="/platform/js/process-tpp.js?v=3"></script><script src="/platform/js/process-mst.js?v=1"></script><script src="/platform/js/process-cardlock.js?v=5"></script><script src="/platform/js/process-wanumbers.js?v=1"></script><script src="/platform/js/process-organizer.js?v=1"></script></body>', 1)
         from fastapi.responses import HTMLResponse
         return HTMLResponse(html, headers=_NO_CACHE)
     except Exception:
@@ -1114,6 +1114,105 @@ def _mcx_comm_test(request: Request):
         return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
 
 _comm_card_routes("ncdex-comm", "core.ncdex_comm_limit")
+_comm_card_routes("ncomm", "core.ncomm_limit")                # NSE COMM LIMIT FILE card: /ncomm/* (same routes)
+
+
+# ── PROFIT LOSS DERIVATIVE card (core/pl_derivative.py) ──
+# NOTHING here returns or serves the stored data: a search is answered by a password-protected e-mail to the requester.
+def _pld_user(request: Request) -> dict:
+    """(employee id, name, registered e-mail) of the signed-in user. The e-mail comes from User & Access, never from the browser."""
+    out = {"id": "", "name": "", "email": ""}
+    try:
+        from core.auth import current_user as _cu
+        u = _cu(request)
+        if u:
+            out["id"], out["name"] = str(u.get("sub") or ""), str(u.get("name") or "")
+            try:
+                from core import rbac as _rb
+                out["email"] = str((_rb.get_user(out["id"]) or {}).get("email") or "")
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return out
+
+
+@app.get("/pld/status", name="pld_status")
+def pld_status(request: Request):
+    from core import pl_derivative as m
+    try:
+        d = m.status()
+        d["my_email"] = _pld_user(request)["email"]
+        return d
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+@app.post("/pld/search", name="pld_search")
+async def pld_search(request: Request):
+    """{clients, from_date, to_date, to?}. Replies only {ok, started, to} - the rows go by e-mail, never to the browser."""
+    from core import pl_derivative as m
+    body = await request.json()
+    u = _pld_user(request)
+    try:
+        return m.request_search(body.get("clients"), body.get("from_date"), body.get("to_date"), to_addr=str(body.get("to") or ""),
+                                by=f"{u['name']} ({u['id']})" if u["id"] else _actor(request)[0], ip=(request.client.host if request.client else ""),
+                                my_email=u["email"])
+    except m.Busy as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+
+
+@app.post("/pld/fetch", name="pld_fetch")
+def pld_fetch(request: Request):
+    from core import pl_derivative as m
+    try:
+        return m.request_fetch(by=(_actor(request)[0] or ""))
+    except m.Busy as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+
+
+@app.post("/pld/upload", name="pld_upload")
+async def pld_upload(request: Request, files: _LA_List[_LA_UploadFile] = _LA_File(...)):
+    """A day's FNO_CALLING_<ddmmyyyy>.csv added by hand (kept under that name in the store)."""
+    from core import pl_derivative as m
+    by, ok, rejected = (_actor(request)[0] or ""), [], []
+    for f in files:
+        try:
+            ok.append(m.accept_upload(f.filename or "", await f.read(), by=by)["name"])
+        except ValueError as e:
+            rejected.append(str(e))
+    return {"ok": ok, "rejected": rejected}
+
+
+@app.get("/pld/settings", name="pld_settings_get")
+def pld_settings_get():
+    from core import pl_derivative as m
+    return m.get_settings()
+
+
+@app.post("/pld/settings", name="pld_settings_set")
+async def pld_settings_set(request: Request):
+    from core.short_allocation import check_password as _cp
+    from core import pl_derivative as m
+    body = await request.json()
+    if not _cp(str(body.get("password") or "")):
+        return {"ok": False, "error": "Wrong password"}
+    try:
+        return {"ok": True, "settings": m.save_settings({k: v for k, v in body.items() if k != "password"}, by=(_actor(request)[0] or ""))}
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@app.on_event("startup")
+def _pld_startup():
+    """Timer of the PROFIT LOSS DERIVATIVE card: fetches FNO_CALLING_<today> from the FTP from 10:30 (editable in its Settings)."""
+    try:
+        from core import pl_derivative as _pl
+        _pl.start_ticker()
+    except Exception as _e:
+        print(f"⚠️  PROFIT LOSS DERIVATIVE timer not started: {type(_e).__name__}: {_e}")
 _comm_card_routes("mtf-conc", "core.mtf_concentration")      # MTF CONCENTRATION card: /mtf-conc/* (same routes)
 _comm_card_routes("mtf-order", "core.mtf_order_file")        # MTF ORDER FILE card: /mtf-order/* (same routes)
 _comm_card_routes("entrisk", "core.enterprise_risk")         # ENTERPRISE RISK REPORT card: /entrisk/* (same routes)
@@ -4128,6 +4227,11 @@ def px_run_stream(request: Request, pipe: str = "", run_no: int = 0, market_time
                 _ncl.hook_probable()
             except Exception as _e:
                 print(f"[ncdexcomm] link to PROBABLE failed: {type(_e).__name__}: {_e}", flush=True)
+            try:                                # NSE COMM LIMIT FILE follows too (it also starts 10 s after NCDEX COMM LIMIT starts)
+                from core import ncomm_limit as _ncm
+                _ncm.hook_probable()
+            except Exception as _e:
+                print(f"[ncomm] link to PROBABLE failed: {type(_e).__name__}: {_e}", flush=True)
         for ev in _px_stream(pipe, run_no=run_no if run_no else None, extra_env=_extra_env,
                               by=_by, ip=_ip, force=force):
             yield f"data: {_px_json.dumps(ev)}\n\n"
