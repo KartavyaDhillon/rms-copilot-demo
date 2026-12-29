@@ -1108,6 +1108,14 @@ def run_downloads():
         log_success("LEVEL-1 DOWNLOAD COMPLETED ✅")
         return
 
+    if _CO_ONLY:                                  # NSE COMM LIMIT FILE card: only the CO client-level collaterals
+        download_file(
+            "/nmass/collateral-management/co-coll-client-dtls",
+            co_payload
+        )
+        log_success("CO DOWNLOAD COMPLETED ✅")
+        return
+
     download_file(
         "/nmass/collateral-management/cm-coll-client-dtls",
         cm_payload
@@ -1135,6 +1143,8 @@ def run_downloads():
 _NCFE_ONLY = os.getenv("NMASS_RUN_MODE", "").strip().lower() == "ncfe_only"
 # NMASS_RUN_MODE=fo_only (OBLIGATION REPORT card): only the FO client-level collaterals - no CM / CO file, no NCDEX (NCFE) login.
 _FO_ONLY = os.getenv("NMASS_RUN_MODE", "").strip().lower() == "fo_only"
+# NMASS_RUN_MODE=co_only (NSE COMM LIMIT FILE card): only the CO client-level collaterals - no CM / FO file, no NCDEX (NCFE) login.
+_CO_ONLY = os.getenv("NMASS_RUN_MODE", "").strip().lower() == "co_only"
 
 if _NCFE_ONLY:
     log_header("NCDEX ONLY - NMASS login skipped")
@@ -2189,7 +2199,7 @@ _ncdex_failed = False
 # locked account is NOT retried (it raises a different error straight away).
 _NCDEX_RESTARTS = int(os.getenv("NCDEX_LOGIN_RESTARTS", "5"))
 for _restart in range(1, _NCDEX_RESTARTS + 1):
-    if _FO_ONLY:
+    if _FO_ONLY or _CO_ONLY:
         break
     try:
         run_ncdex()
