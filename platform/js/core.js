@@ -87,13 +87,18 @@
   /* Sidebar "Server" light: pages like Process Center use plain fetch(), so nothing ever flipped a stale
      "unreachable" back. A tiny /health check every 10 s (and when the tab wakes) keeps it truthful on every page. */
   (function () {
-    let miss = 0;
+    let miss = 0, late = 0;
     function beat() {
       const ctl = new AbortController();
       const t = setTimeout(() => ctl.abort(), 8000);
       fetch("/health", { signal: ctl.signal, cache: "no-store" })
-        .then((r) => { miss = 0; RMS.setOnline(!!r.ok); })
-        .catch(() => { miss += 1; if (miss >= 2) RMS.setOnline(false); })   // one late answer is not "down"
+        .then((r) => { miss = 0; late = 0; RMS.setOnline(!!r.ok); })
+        .catch((e) => {
+          // Our own 8 s timeout only means the check was LATE (it waits in the browser's queue behind slow requests), so it
+          // needs about a minute in a row. A refused / failed connection really is down: two in a row are enough.
+          if (e && e.name === "AbortError") late += 1; else miss += 1;
+          if (miss >= 2 || late >= 6) RMS.setOnline(false);
+        })
         .finally(() => clearTimeout(t));
     }
     setTimeout(beat, 1500);

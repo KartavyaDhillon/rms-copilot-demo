@@ -676,16 +676,16 @@ def login_page():
 # Imported lazily inside each route so a bug there can degrade gracefully to an
 # error payload instead of ever preventing the whole server from booting.
 
-def _ttl_cached(seconds):
+def _ttl_cached(seconds, **kw):
     """Polled status routes answer at once from a stored copy; when it is older than `seconds` ONE background thread
     refreshes it (stale-while-revalidate, core/swr_cache.py). A slow disk can no longer hold server threads and the
     browser's 6 connections - which is what made screens show "server unreachable"."""
     from core.swr_cache import cached as _swr
-    return _swr(seconds)
+    return _swr(seconds, **kw)
 
 
 @app.get("/ops/summary")
-@_ttl_cached(5)
+@_ttl_cached(5, cold_wait=3)
 def ops_summary():
     try:
         from core import ops_metrics
@@ -710,7 +710,7 @@ def ops_timeline():
         return {"error": str(e), "items": []}
 
 @app.get("/ops/overview")
-@_ttl_cached(10)
+@_ttl_cached(10, cold_wait=3)
 def ops_overview():
     try:
         from core import ops_metrics
@@ -2320,6 +2320,7 @@ def mc_zip_range(from_date: str = "", to_date: str = "", slots: str = ""):
     return FileResponse(str(z), filename=nm, media_type="application/zip")
 
 @app.get("/ops/history")
+@_ttl_cached(5, cold_wait=3)
 def ops_history(days: int = 7):
     try:
         from core import ops_metrics
@@ -2533,7 +2534,7 @@ async def _lock_identity_middleware(request, call_next):
 
 
 @app.get("/ops/tcs-status")
-@_ttl_cached(3)
+@_ttl_cached(3, cold_wait=3, cold_value={"state": "unknown", "holders": [], "next": None, "upcoming": []})
 def ops_tcs_status():
     """Read-only: who holds the TCS BANCS (MCX eclear) login now, and who is the next automatic user."""
     try:

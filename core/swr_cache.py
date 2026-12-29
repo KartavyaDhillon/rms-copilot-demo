@@ -18,7 +18,9 @@ from typing import Any, Dict
 _PRINT_SLOW_S = 8.0
 
 
-def cached(seconds: float):
+def cached(seconds: float, cold_wait: float = 0, cold_value: Any = None):
+    """cold_wait > 0: right after a server start (nothing stored yet) a caller waits at most that long. The first answer is
+    computed by one background thread; until it is ready callers get `cold_value`, or HTTP 503 "warming up" without one."""
     def deco(fn):
         store: Dict[Any, dict] = {}
         guard = threading.Lock()
@@ -56,12 +58,32 @@ def cached(seconds: float):
                 if d > _PRINT_SLOW_S:
                     print(f"[cache] {fn.__name__}: background refresh took {d:.1f}s (nobody waited for it)")
 
+        def first_run(s, a, k):
+            try:
+                refresh(s, a, k)
+            finally:
+                s["done"].set()
+
         @functools.wraps(fn)
         def wrapper(*a, **k):
             key = key_of(a, k)
             if key is None:
                 return fn(*a, **k)
             s = slot(key)
+            if not s["has"] and cold_wait > 0:
+                with s["first"]:
+                    if not s["has"] and not s["busy"]:
+                        s["busy"], s["done"] = True, threading.Event()
+                        threading.Thread(target=first_run, args=(s, a, k), daemon=True, name=f"swr-first-{fn.__name__}").start()
+                    done = s.get("done")
+                if done is not None:
+                    done.wait(cold_wait)
+                if s["has"]:
+                    return s["v"]
+                if cold_value is not None:
+                    return cold_value
+                from fastapi import HTTPException
+                raise HTTPException(503, "Warming up after a restart - try again in a few seconds")
             if not s["has"]:
                 with s["first"]:                              # first call: one computes, the others wait for it
                     if not s["has"]:
