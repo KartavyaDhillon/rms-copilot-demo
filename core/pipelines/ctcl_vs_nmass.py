@@ -847,12 +847,40 @@ def _run_ctcl_vs_nmass_impl(run_number_override=None):
     MTF_STATS["total"] = float(final_pl["MTF_DEDUCTION"].sum())
     _skipped = _mtf.height - MTF_STATS["clients"]
     final_pl = final_pl.with_columns((pl.col("DEPOSIT CTCL") - pl.col("MTF_DEDUCTION")).alias("DEPOSIT CTCL")
-                                     ).drop(["MTF_KEY", "MTF_DEDUCTION"])
+                                     ).drop(["MTF_DEDUCTION"])
+
+    # 7C MTF POSITION VAR BLOCK — MTFPostionVarBlock column of the same MTF risk report, subtracted per ACCOUNTID
+    # from DEPOSIT CTCL after the unrealised margin and the MTF loss. Negative values are ignored (treated as 0).
+    VARBLOCK_STATS = {"clients": 0, "total": 0.0}
+    _vb_raw = pl.read_csv(MTF_FILE, infer_schema_length=0, ignore_errors=True)
+    if "MTFPostionVarBlock" in _vb_raw.columns:
+        _vb = _num(_vb_raw.select(["ACCOUNTID", "MTFPostionVarBlock"]), "MTFPostionVarBlock")
+        _vb = (_vb.filter(pl.col("MTFPostionVarBlock") > 0)
+                  .with_columns(_ckey("ACCOUNTID").alias("MTF_KEY"))
+                  .group_by("MTF_KEY").agg(pl.col("MTFPostionVarBlock").sum().alias("VARBLOCK_DEDUCTION")))
+        final_pl = (final_pl.join(_vb, on="MTF_KEY", how="left")
+                            .with_columns(pl.col("VARBLOCK_DEDUCTION").fill_null(0.0)))
+        VARBLOCK_STATS["clients"] = final_pl.filter(pl.col("VARBLOCK_DEDUCTION") > 0).height
+        VARBLOCK_STATS["total"] = float(final_pl["VARBLOCK_DEDUCTION"].sum())
+        final_pl = final_pl.with_columns((pl.col("DEPOSIT CTCL") - pl.col("VARBLOCK_DEDUCTION")).alias("DEPOSIT CTCL")
+                                         ).drop(["VARBLOCK_DEDUCTION"])
+        print(f"MTF VarBlock deduction: {VARBLOCK_STATS['clients']} clients, total {VARBLOCK_STATS['total']:,.2f} "
+              f"subtracted from DEPOSIT CTCL")
+    else:
+        print("⚠️ MTFPostionVarBlock column not found in MTF_RISK_REPORT — no VarBlock deduction applied")
+    final_pl = final_pl.drop(["MTF_KEY"])
     print(f"MTF deduction: {MTF_STATS['file']} -> {MTF_STATS['clients']} clients, total {MTF_STATS['total']:,.2f} "
           f"subtracted from DEPOSIT CTCL" + (f" ({_skipped} MTF clients not in this report, ignored)" if _skipped else ""))
-    MTF_NOTE_HTML = (f"<li><b>MTF loss</b> – from <b>{MTF_STATS['file']}</b> we took MTFProfit &minus; MTFLoss per ACCOUNTID; "
-                     f"where the result is negative, that amount (sign ignored) is subtracted from DEPOSIT CTCL "
-                     f"({MTF_STATS['clients']} clients, total {MTF_STATS['total']:,.0f}).</li>")
+    # Email order: unrealised margin (in the template) -> VaR block -> MTF loss
+    MTF_NOTE_HTML = ""
+    if "MTFPostionVarBlock" in _vb_raw.columns:
+        MTF_NOTE_HTML += (f"<li><b>MTF position VaR block</b> – from <b>{MTF_STATS['file']}</b> the column "
+                          f"<b>MTFPostionVarBlock</b> per ACCOUNTID (positive values only) is also subtracted from "
+                          f"DEPOSIT CTCL, after the unrealised margin "
+                          f"({VARBLOCK_STATS['clients']} clients, total {VARBLOCK_STATS['total']:,.0f}).</li>")
+    MTF_NOTE_HTML += (f"<li><b>MTF loss</b> – from <b>{MTF_STATS['file']}</b> we took MTFProfit &minus; MTFLoss per ACCOUNTID; "
+                      f"where the result is negative, that amount (sign ignored) is subtracted from DEPOSIT CTCL "
+                      f"({MTF_STATS['clients']} clients, total {MTF_STATS['total']:,.0f}).</li>")
 
     # 8 RISK REPORT + DIFF + REMARKS (all polars)
     risk_file = find_file(starts_with="RISK_REPORT", contains=today_ddmmyyyy)
