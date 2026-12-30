@@ -179,9 +179,8 @@ def _update_fetch(**kw):
         st = read_state()
         st["fetch"].update(kw)
         p = _state_dir() / "state.json"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(st, indent=1), encoding="utf-8")
-        tmp.replace(p)
+        from core import safe_state                              # another reader holding the file for a moment must not stop the timer
+        safe_state.write_json(p, st)
 
 
 # ───────────────────────────── the store ─────────────────────────────

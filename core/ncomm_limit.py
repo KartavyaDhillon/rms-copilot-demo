@@ -159,7 +159,8 @@ def auto_enabled() -> bool:
 
 def read_state() -> dict:
     try:
-        st = json.loads((_state_dir() / "state.json").read_text(encoding="utf-8"))
+        with _STATE_LOCK:                                        # never read while it is being replaced
+            st = json.loads((_state_dir() / "state.json").read_text(encoding="utf-8"))
     except Exception:
         st = {}
     if st.get("date") != dstr(_today()):
@@ -172,9 +173,8 @@ def read_state() -> dict:
 def _write_state(st: dict):
     with _STATE_LOCK:
         p = _state_dir() / "state.json"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(st, indent=1), encoding="utf-8")
-        tmp.replace(p)
+        from core import safe_state                              # a status poll / antivirus holding the file for a moment must not end a step
+        safe_state.write_json(p, st)
 
 
 def _update(**kw) -> dict:
@@ -883,7 +883,14 @@ def run(trigger="manual", by="", alert=None) -> dict:
     try:
         log(f"=== {NAME} started ({trigger}{', ' + by if by else ''}) ===")
         outs = {}
-        ths = [threading.Thread(target=lambda n=n: outs.__setitem__(n, _do_step(n, base)), daemon=True) for n in ("co", "active")]
+
+        def one(n):
+            try:
+                outs[n] = _do_step(n, base)
+            except Exception as e:                               # noqa: BLE001 - a step may never disappear without a word
+                outs[n] = {"ok": False, "msg": f"stopped unexpectedly - {type(e).__name__}: {e}"}
+                log(f"{STEP_LABEL[n]}: FAILED - {outs[n]['msg']}")
+        ths = [threading.Thread(target=one, args=(n,), daemon=True) for n in ("co", "active")]
         for t in ths:
             t.start()
         for t in ths:

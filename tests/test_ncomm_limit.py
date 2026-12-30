@@ -133,3 +133,34 @@ def test_ncdex_run_triggers_ncomm_hook(monkeypatch, tmp_path):
     monkeypatch.setattr(D, "send_alert", lambda h, d: {"sent": False})
     D.run("manual", "t")
     assert calls == [1]
+
+
+def test_a_locked_state_file_does_not_stop_a_step(folder, monkeypatch):
+    """30-12-2026: a status poll had state.json open, the CO step died without a word and the run blamed a missing file."""
+    import os
+    import pathlib
+    real, n = os.replace, {"x": 0}
+
+    def busy(a, b, *k, **kw):
+        if str(b).endswith("state.json"):
+            n["x"] += 1
+            if n["x"] in (2, 3):
+                raise PermissionError(5, "Access is denied")
+        return real(a, b, *k, **kw)
+    monkeypatch.setattr(os, "replace", busy)
+    monkeypatch.setattr(pathlib.Path, "replace", lambda self, target: busy(self, target))
+    called = []
+    monkeypatch.setitem(N.STEPS, "co", lambda base: called.append("co") or {"ok": False, "msg": "login problem"})
+    monkeypatch.setitem(N.STEPS, "active", lambda base: {"ok": True, "msg": "ok"})
+    r = N.run("manual", "t", alert=lambda *a: {"sent": True})
+    assert called == ["co"] and "login problem" in r["error"]
+
+
+def test_a_step_that_crashes_is_reported(folder, monkeypatch):
+    def boom(name, base, have_lock=False):
+        if name == "co":
+            raise OSError("disk")
+        return {"ok": True, "msg": "ok"}
+    monkeypatch.setattr(N, "_do_step", boom)
+    r = N.run("manual", "t", alert=lambda *a: {"sent": True})
+    assert "CO collaterals" in r["error"] and "disk" in r["error"]
