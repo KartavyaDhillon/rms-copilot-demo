@@ -346,6 +346,40 @@ class TestMailProcess(Base):
         self.assertIsInstance(res2, Skipped)
         self.assertEqual(len(self.sent), 1)
 
+    def at(self, *times):
+        """Clock of the mail process: each now() gives the next time, the last one stays."""
+        import types
+        seq = list(times)
+
+        class Clock(dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return seq.pop(0) if len(seq) > 1 else seq[0]
+        return mock.patch.object(self.M, "dt", types.SimpleNamespace(datetime=Clock, date=dt.date, timedelta=dt.timedelta))
+
+    def test_1157pm_run_that_ends_after_midnight_does_not_block_the_next_night(self):
+        from core.scheduler import paths
+        from core.scheduler.catalog import Skipped
+        mon, tue = dt.date(2027, 1, 4), dt.date(2027, 1, 5)
+        for d in (mon, tue):
+            nxt = d + dt.timedelta(days=1)
+            with self.at(dt.datetime(d.year, d.month, d.day, 23, 57), dt.datetime(nxt.year, nxt.month, nxt.day, 0, 6)):
+                res, ctx = self.run_it({names(d)["fopt"]: FOPT_ROWS.encode()})
+            self.assertIsInstance(res, str, res)
+            self.assertIn(f"{d:%d-%m-%Y}", self.sent[-1]["subject"])
+            self.assertTrue(any((paths.proc_dir(self.M.FOLDER, "backup") / f"{d:%d-%m-%Y}").iterdir()))
+        self.assertEqual(len(self.sent), 2)
+        with self.at(dt.datetime(2027, 1, 6, 0, 20)):                    # late repeat of Tuesday night: not mailed twice
+            res, _ = self.run_it({names(tue)["fopt"]: FOPT_ROWS.encode()})
+        self.assertIsInstance(res, Skipped)
+
+    def test_run_that_starts_late_after_midnight_takes_the_night_before(self):
+        fri = dt.date(2027, 1, 8)
+        with self.at(dt.datetime(2027, 1, 9, 0, 10)):
+            res, _ = self.run_it({names(fri)["fopt"]: FOPT_ROWS.encode()})
+        self.assertIsInstance(res, str, res)
+        self.assertIn("08-01-2027", self.sent[0]["subject"])
+
     def test_no_file_sends_not_found_mail_and_fails(self):
         res, ctx = self.run_it({})
         self.assertIsInstance(res, FileNotFoundError)

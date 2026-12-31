@@ -1,5 +1,5 @@
-/* NSE COMM LIMIT FILE - a small card at the END of the Process Center's "Processing & Reports" row (after NCDEX COMM LIMIT).
-   Builds NCOMM_DEPOSIT_FILE.txt (core/ncomm_limit.py). Same window and rules as NCDEX COMM LIMIT.
+/* NSE COM LIMIT FILE - a small card at the END of the Process Center's "Processing & Reports" row (after NCDEX COMM LIMIT).
+   Builds NCOM_DEPOSIT_FILE.txt (core/ncomm_limit.py). Same window and rules as NCDEX COMM LIMIT.
    "Open" shows the window: single downloads (CO collaterals from NSCCL, 3-month active mail file), Credentials, Email To / CC,
    Upload files, Backup files, Logs, Run, Auto on/off, Stop, Settings - plus the KPI cards, the step tiles and the live log.
    The job starts BY ITSELF 10 s after NCDEX COMM LIMIT starts (once a day); Run here is the manual start.
@@ -10,7 +10,7 @@
   if (window.__ncommInjected) return;
   window.__ncommInjected = true;
   var API = (typeof window.API !== 'undefined' && window.API) ? window.API : '';
-  var TITLE = 'NSE COMM LIMIT FILE';
+  var TITLE = 'NSE COM LIMIT FILE';
   var PIPE = 'ncomm';
   var S = { data: null, sig: '', timer: null, msgTimer: null, bk: null };
 
@@ -70,14 +70,14 @@
     tile.onclick = function () { nmOpen(); };
     tile.innerHTML =
       '<div class="tile-icon">📈</div>' +
-      '<div class="tile-name">NSE COMM LIMIT FILE <span class="st" id="nmChip">idle</span></div>' +
-      '<div class="tile-desc">Builds the daily NSE commodity limit file (NCOMM_DEPOSIT_FILE.txt), e-mails it and uploads it to Kambala. Starts by itself 10 seconds after NCDEX COMM LIMIT starts.</div>' +
+      '<div class="tile-name">NSE COM LIMIT FILE <span class="st" id="nmChip">idle</span></div>' +
+      '<div class="tile-desc">Builds the daily NSE commodity limit file (NCOM_DEPOSIT_FILE.txt), e-mails it and uploads it to Kambala. Starts by itself 10 seconds after NCDEX COMM LIMIT starts.</div>' +
       '<div class="tile-desc" id="nmMini" style="font-family:var(--mono);font-size:10.5px;color:var(--dim)">Checking…</div>' +
-      '<div class="tile-actions"><button class="tbtn" style="background:#38bdf8;color:#04202a" onclick="event.stopPropagation();nmOpen()" data-tip="Open NSE COMM LIMIT FILE: downloads, run, auto switch, credentials, e-mail To / CC, upload and backup files, logs.">Open</button></div>';
+      '<div class="tile-actions"><button class="tbtn" style="background:#38bdf8;color:#04202a" onclick="event.stopPropagation();nmOpen()" data-tip="Open NSE COM LIMIT FILE: downloads, run, auto switch, credentials, e-mail To / CC, upload and backup files, logs.">Open</button></div>';
     g.appendChild(tile);
     return true;
   }
-  function keepLast() {      // the last tiles of the row, in this order: MARGIN SHORTAGE, MCX COMM LIMIT, NSE COMM LIMIT FILE
+  function keepLast() {      // the last tiles of the row, in this order: MARGIN SHORTAGE, MCX COMM LIMIT, NSE COM LIMIT FILE
     if (window.__tilesManaged) return;      // process-organizer.js owns the card order (A-Z or your own)
     var els = ['task-ms15card', 'task-mcxcomm', 'task-ncomm'].map(function (i) { return document.getElementById(i); }).filter(Boolean);
     if (!els.length || !els[0].parentNode) return;
@@ -121,7 +121,7 @@
       '</div>' +
       '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:0 0 8px">' +
         tb('🔑 Credentials', 'nmCreds()', 'NMASS login, mailbox and Kambala FTP.') +
-        tb('✉️ Email To / CC', 'nmEmail()', 'Who gets the NSE COMM RMS Limits File mail.') +
+        tb('✉️ Email To / CC', 'nmEmail()', 'Who gets the NSE COM RMS Limits File mail.') +
         tb('⬆️ Upload files', 'nmSub(nmUpload)', 'Add a file you got by hand to the folder.') +
         tb('📦 Backup files', 'nmSub(nmBackup)', 'Pick a date or a range and download the backed-up files as one zip.') +
         tb('🗂️ Logs', 'nmLogs()', 'The full log of every run.') +

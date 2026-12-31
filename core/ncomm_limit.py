@@ -1,10 +1,10 @@
-"""core/ncomm_limit.py - NSE COMM LIMIT FILE: the daily NCOMM_DEPOSIT_FILE.txt (RMS LIMITS, NCOMM segment), built and sent by itself.
+"""core/ncomm_limit.py - NSE COM LIMIT FILE: the daily NCOM_DEPOSIT_FILE.txt (RMS LIMITS, NCOM segment), built and sent by itself.
 
 Same logic as NCDEX COMM LIMIT (core/ncdex_comm_limit.py) - only the inputs and the columns differ:
     every client of today's CO_ClientLevelCollaterals file with its limit = Cash allocated (b) + Cash-others (c) +
     Non-cash Securities (d) (summed per client), then every ACCOUNTID of the 3-month active file not already there with 0,
     excluded codes left out, no code twice, header line "RMS LIMITS", fixed tail "0|||||0||||0||COMMODITY_EXP|no",
-    segment text "NCOMM".
+    segment text "NCOM".
 
     inputs  (all in ONE folder, root() = <console data>/NSE COMM LIMIT FILE)
         CO_ClientLevelCollaterals_<ddmmyyyy><HHMMSS>.csv    NSCCL (NMASS) - already downloaded today by CTCL vs NMASS, MCX COMM LIMIT,
@@ -34,12 +34,12 @@ import time
 import zipfile
 from pathlib import Path
 
-NAME = "NSE COMM LIMIT FILE"
+NAME = "NSE COM LIMIT FILE"
 FOLDER_NAME = "NSE COMM LIMIT FILE"
 PIPE = "ncomm"
 BACKUP_SUB = "BACKUPFILES AUTOMATED"
 REPO = Path(__file__).resolve().parent.parent
-OUTPUT_FILENAME = "NCOMM_DEPOSIT_FILE.txt"
+OUTPUT_FILENAME = "NCOM_DEPOSIT_FILE.txt"
 DEFAULT_TO = "rms_del@mastertrust.co.in"
 DEFAULT_EXCLUDED = "01292"
 
@@ -47,7 +47,7 @@ CLIENT_CODE_COLUMN = "Client Code"
 COLLATERAL_COLUMNS = ["Cash allocated (b)", "Cash-others (c)", "Non-cash Securities (d)"]    # summed = the limit
 ACTIVE_3MONTH_COLUMN = "ACCOUNTID"
 MAIL_SUBJECT_KEY = "NSE COM 3month active client details"
-EXCHANGE_SEGMENT = "NCOMM"
+EXCHANGE_SEGMENT = "NCOM"
 FIXED_TAIL = "0|||||0||||0||COMMODITY_EXP|no"
 
 STEP_LABEL = {"co": "CO collaterals (NSCCL)", "active": "3-month active (mail)", "build": "Build file",
@@ -203,7 +203,7 @@ def log(msg: str):
             f.flush()
         except Exception:
             pass
-    print("[ncomm] " + msg, flush=True)
+    print("[ncom] " + msg, flush=True)
 
 
 def _file_only(msg: str):
@@ -692,7 +692,7 @@ def recipients():
 def mail_body(out_name: str, st: dict) -> str:
     today = dt.datetime.now().strftime("%d-%b-%Y")
     return ("<html><body style='font-family:Calibri,Arial,sans-serif;font-size:14px'>"
-            "Dear Team,<br><br>Please find attached today's RMS Limits file for NSE Commodity (NCOMM segment), generated from the "
+            "Dear Team,<br><br>Please find attached today's RMS Limits file for NSE Commodity (NCOM segment), generated from the "
             f"Client Level Collaterals (CO) report dated {today}.<br><br>"
             f"File name: {out_name}<br>Total clients included: {st['count']}<br>"
             f"Clients having a limit (non-zero Cash + Cash-others + Non-cash): {st['with_collateral']}<br>"
@@ -809,7 +809,7 @@ def send_alert(headline, detail) -> dict:
         img = failure_alert.render_image(paths.sched_root() / "alerts" / f"ncomm_{int(time.time())}.png",
                                          process=NAME, schedule="Auto run", failed_at=now.strftime("%d-%b-%Y %H:%M:%S"),
                                          started="-", trigger="Auto run", attempt_text="final", headline=headline,
-                                         detail=detail, run_id="NCOMM", kind="FAILED")
+                                         detail=detail, run_id="NCOM", kind="FAILED")
 
         class _C:
             def log(self, m):
@@ -907,7 +907,7 @@ def run(trigger="manual", by="", alert=None) -> dict:
         _set_step("email", "running")
         from core import mcx_cash_report as R
         to, cc = recipients()
-        R.send_mail(to, cc, "NSE COMM RMS Limits File", mail_body(res["out"].name, res), str(res["out"]), log=log)
+        R.send_mail(to, cc, "NSE COM RMS Limits File", mail_body(res["out"].name, res), str(res["out"]), log=log)
         _set_step("email", "ok", "sent")
         _update(mailed=True)
         _set_step("ftp", "running")
@@ -924,7 +924,7 @@ def run(trigger="manual", by="", alert=None) -> dict:
         log(f"=== {NAME} finished ===")
         result = {"ok": True, "rows": res["count"], "ftp": ok_ftp}
         if not ok_ftp and get_settings().get("ftp_enabled", True):
-            alert("The NSE COMM limit file was e-mailed but the Kambala FTP upload failed.", "Upload it to Kambala by hand (it is in the backup folder).")
+            alert("The NSE COM limit file was e-mailed but the Kambala FTP upload failed.", "Upload it to Kambala by hand (it is in the backup folder).")
     except Cancelled:
         _update(status="stopped", finished=_iso(), error="Stopped.")
         log("Stopped.")

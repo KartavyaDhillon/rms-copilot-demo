@@ -20,7 +20,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 BOX_NAMES = {"sa": "SHORT ALLOCATION (manual MCX deposit)", "cli": "CLI PRUDENTIAL (MCX Web Allocation)",
              "probable": "PROBABLE (TCS button)", "mcxcomm": "MCX COMM LIMIT (RSK136 search result)",
-             "ncdexcomm": "NCDEX COMM LIMIT", "ncomm": "NSE COMM LIMIT FILE", "r1r2": "R1-R2 COMPARISON (MCX Deposit, Live Snapshot)"}
+             "ncdexcomm": "NCDEX COMM LIMIT", "ncomm": "NSE COM LIMIT FILE", "r1r2": "R1-R2 COMPARISON (MCX Deposit, Live Snapshot)"}
 
 
 def _elapsed(started_epoch):
@@ -109,7 +109,7 @@ def short_name(name: str) -> str:
     m = _re.search(r"AUTO (?:MCX download for )?run (\d+)", n)
     for key, short in (("MARGIN SHORTAGE", "MARGIN SHORTAGE"), ("CTCL vs NMASS", "CTCL"), ("PROBABLE", "PROBABLE"),
                        ("SHORT ALLOCATION", "SHORT ALLOCATION"), ("CLI PRUDENTIAL", "CLI"),
-                       ("MCX COMM LIMIT", "MCX COMM LIMIT"), ("NCDEX COMM LIMIT", "NCDEX COMM LIMIT"), ("NSE COMM LIMIT FILE", "NSE COMM LIMIT FILE"),
+                       ("MCX COMM LIMIT", "MCX COMM LIMIT"), ("NCDEX COMM LIMIT", "NCDEX COMM LIMIT"), ("NSE COM LIMIT FILE", "NSE COM LIMIT FILE"),
                        ("R1-R2 COMPARISON", "R1-R2")):
         if n.upper().startswith(key.upper()):
             if m:

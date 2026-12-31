@@ -54,7 +54,7 @@ MODULES = [
     ("mcx_cash", "MCX Cash Maintenance", "Processes", ["/mcx-cash"]),
     ("mcx_comm_limit", "MCX Comm Limit", "Processes", ["/mcx-comm"]),
     ("ncdex_comm_limit", "NCDEX Comm Limit", "Processes", ["/ncdex-comm"]),
-    ("ncomm_limit", "NSE Comm Limit File", "Processes", ["/ncomm"]),
+    ("ncomm_limit", "NSE Com Limit File", "Processes", ["/ncomm"]),
     ("pl_derivative", "Profit Loss Derivative", "Processes", ["/pld"]),
     ("mtf_concentration", "MTF Concentration", "Processes", ["/mtf-conc"]),
     ("mtf_order_file", "MTF Order File", "Processes", ["/mtf-order", "/mtf-order-stream"]),

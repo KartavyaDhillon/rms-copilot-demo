@@ -19,7 +19,7 @@ CARDS = {
     "MTF ORDER FILE": ("mtfof", "core.mtf_order_file"),
     "MCX COMM LIMIT": ("mcxcomm", "core.mcx_comm_limit"),
     "NCDEX COMM LIMIT": ("ncdexcomm", "core.ncdex_comm_limit"),
-    "NSE COMM LIMIT FILE": ("ncomm", "core.ncomm_limit"),
+    "NSE COM LIMIT FILE": ("ncomm", "core.ncomm_limit"),
     "PAYOUT CHECK": ("payoutchk", "core.payout_check_card"),
     "OBLIGATION REPORT": ("obligation", "core.obligation_card"),
     "TENTATIVE PAYIN PAYOUT": ("tpp", "core.tpp_card"),

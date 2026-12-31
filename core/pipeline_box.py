@@ -625,13 +625,13 @@ PIPELINES["ncdexcomm"] = {
              "Kambala FTP (upload of the limit file)": {"user_key": "SCHED_KAMBALA_FTP_USER", "pass_key": "SCHED_KAMBALA_FTP_PASSWORD",
                                                         "note": "202.58.232.29 - shared with MCX COMM LIMIT"}},
 }
-# NSE COMM LIMIT FILE (core/ncomm_limit.py): NCOMM_DEPOSIT_FILE.txt. Logs: logs/ncomm/ncomm__<dd-mm-yyyy>__<time>.log
+# NSE COM LIMIT FILE (core/ncomm_limit.py): NCOM_DEPOSIT_FILE.txt. Logs: logs/ncomm/ncomm__<dd-mm-yyyy>__<time>.log
 PIPELINES["ncomm"] = {
-    "name": "NSE COMM LIMIT FILE", "module": "core.ncomm_limit", "func": "run", "logdir": "ncomm", "runs": 0,
+    "name": "NSE COM LIMIT FILE", "module": "core.ncomm_limit", "func": "run", "logdir": "ncomm", "runs": 0,
     "state_dir_env": "NCOMM_DIR", "state_default": r"D:\CONSOLE\data\NSE COMM LIMIT FILE", "state_file": "run_counter.txt",
     "email_default": "rms_del@mastertrust.co.in",
     "cc_default": "",  # rms_del is the default TO only - never put in CC by itself
-    "email_keys": {"NSE COMM RMS Limits File": ["NCOMM_TO", "NCOMM_CC"]},
+    "email_keys": {"NSE COM RMS Limits File": ["NCOMM_TO", "NCOMM_CC"]},
     "cred": {"NSCCL / NMASS login (CO_ClientLevelCollaterals)": {"user_key": "CTCL_NMASS_USER", "pass_key": "CTCL_NMASS_PASSWORD",
                                                                  "note": "connect2nsccl.com - same login as CTCL vs NMASS / Margin Shortage; used only when no other process has downloaded today's CO file yet"},
              "Mailbox (POP3) - 3-month active file": {"user_key": "MCXCOMM_POP_USER", "pass_key": "MCXCOMM_POP_PASS",

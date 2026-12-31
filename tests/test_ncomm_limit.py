@@ -1,4 +1,4 @@
-"""NSE COMM LIMIT FILE (core/ncomm_limit.py): the NCOMM_DEPOSIT_FILE.txt build, the CO file borrow, the full run, the hooks."""
+"""NSE COM LIMIT FILE (core/ncomm_limit.py): the NCOM_DEPOSIT_FILE.txt build, the CO file borrow, the full run, the hooks."""
 import datetime as dt
 from pathlib import Path
 
@@ -43,17 +43,17 @@ def put(folder, co=True, active=True):
 def test_build_file_content(folder):
     put(folder)
     res = N.build(folder)
-    lines = (folder / "NCOMM_DEPOSIT_FILE.txt").read_text(encoding="utf-8").splitlines()
+    lines = (folder / "NCOM_DEPOSIT_FILE.txt").read_text(encoding="utf-8").splitlines()
     tail = "0|||||0||||0||COMMODITY_EXP|no"
     assert lines[0] == "RMS LIMITS"
     assert lines[1:] == [
-        f"6NBB2183|NCOMM|||123383.86|{tail}",
-        f"8HAA2288|NCOMM|||2.98|{tail}",
-        f"9VJ05|NCOMM|||88.21|{tail}",
-        f"7MAA3081|NCOMM|||1232041.61|{tail}",
-        f"6HDD90|NCOMM|||61840|{tail}",            # 61820 + (10+5+5), same client summed
-        f"ZERO1|NCOMM|||0|{tail}",
-        f"18A1058|NCOMM|||0|{tail}",               # active, not in CO -> 0; duplicate row ignored
+        f"6NBB2183|NCOM|||123383.86|{tail}",
+        f"8HAA2288|NCOM|||2.98|{tail}",
+        f"9VJ05|NCOM|||88.21|{tail}",
+        f"7MAA3081|NCOM|||1232041.61|{tail}",
+        f"6HDD90|NCOM|||61840|{tail}",            # 61820 + (10+5+5), same client summed
+        f"ZERO1|NCOM|||0|{tail}",
+        f"18A1058|NCOM|||0|{tail}",               # active, not in CO -> 0; duplicate row ignored
     ]
     assert res["count"] == 7 and res["excluded"] == 2 and res["with_collateral"] == 5 and res["added_from_active"] == 1
 
@@ -94,10 +94,10 @@ def test_full_run_mail_ftp_backup(folder, monkeypatch, tmp_path):
     monkeypatch.setattr(N, "hook_ncdex", lambda: False)
     r = N.run("manual", "tester")
     assert r["ok"] and r["rows"] == 7 and not alerts
-    assert sent and sent[0][0] == "NSE COMM RMS Limits File" and sent[0][1].endswith("NCOMM_DEPOSIT_FILE.txt")
+    assert sent and sent[0][0] == "NSE COM RMS Limits File" and sent[0][1].endswith("NCOM_DEPOSIT_FILE.txt")
     day = N.backup_root() / "29-12-2026"
-    assert (day / "NCOMM_DEPOSIT_FILE.txt").is_file() and (day / "CO_ClientLevelCollaterals_29122026114303.csv").is_file()
-    assert not (folder / "NCOMM_DEPOSIT_FILE.txt").exists()                      # working copy cleaned
+    assert (day / "NCOM_DEPOSIT_FILE.txt").is_file() and (day / "CO_ClientLevelCollaterals_29122026114303.csv").is_file()
+    assert not (folder / "NCOM_DEPOSIT_FILE.txt").exists()                      # working copy cleaned
     assert N.status()["status"] == "done" and N.needs_password()
 
 
